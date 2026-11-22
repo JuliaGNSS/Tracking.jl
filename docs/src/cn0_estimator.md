@@ -443,9 +443,9 @@ implement:
 
   - `TrackingLoops.update!(cn0_estimator::MyCN0Estimator, prompt)`, returning a new
     estimator with the prompt added;
-  - `estimate_cn0(cn0_estimator::MyCN0Estimator, integration_time)`, returning
-    `dB-Hz`; `integration_time` is the last integration's, i.e.
-    [`get_last_fully_integrated_integration_time`](@ref).
+  - `estimate_cn0(cn0_estimator::MyCN0Estimator, coherent_integration_time)`,
+    returning `dB-Hz`; `coherent_integration_time` is the last integration's, i.e.
+    [`get_last_coherent_integration_time`](@ref).
 
 To use the navigation-bit grid (boundaries, sync, soft bits), implement
 `TrackingLoops.update!(cn0_estimator::MyCN0Estimator, prompt, context::CN0UpdateContext)`
@@ -472,7 +472,7 @@ julia> struct MyCN0Estimator <: TrackingLoops.AbstractCN0Estimator end
 
 julia> TrackingLoops.update!(estimator::MyCN0Estimator, prompt) = estimator;
 
-julia> TrackingLoops.estimate_cn0(::MyCN0Estimator, integration_time) = 42.0 * Tracking.dBHz;
+julia> TrackingLoops.estimate_cn0(::MyCN0Estimator, coherent_integration_time) = 42.0 * Tracking.dBHz;
 
 julia> sat = TrackedSat(GPSL1CA(), 1, 50.0, 1000.0Hz; cn0_estimator = MyCN0Estimator());
 
