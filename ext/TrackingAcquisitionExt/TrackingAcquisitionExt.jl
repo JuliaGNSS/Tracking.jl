@@ -263,13 +263,8 @@ end
 # folds at compile time. What matters is the code *period*; chips stand in for it
 # because a group shares one chip rate (`_validate_signal_group`). If that is
 # relaxed (#151), compare `get_code_length(s) / get_chip_rate(s)`.
-@inline _longest_code_signal(t::Tuple{AbstractGNSSSignal}) = only(t)
-@inline function _longest_code_signal(
-    t::Tuple{AbstractGNSSSignal,AbstractGNSSSignal,Vararg{AbstractGNSSSignal}},
-)
-    head = first(t)
-    rest_longest = _longest_code_signal(Base.tail(t))
-    get_code_length(head) >= get_code_length(rest_longest) ? head : rest_longest
-end
+# The first of equals wins.
+@inline _longest_code_signal(t::Tuple{Vararg{AbstractGNSSSignal}}) =
+    reduce((a, b) -> get_code_length(b) > get_code_length(a) ? b : a, t)
 
 end

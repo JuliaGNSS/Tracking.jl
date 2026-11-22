@@ -78,12 +78,9 @@ end
 
 # Did any signal go from unsynced to synced? Gates the code-phase snap, valid only at
 # the sync transition (#117).
-@inline _any_signal_just_synced(::Tuple{}, ::Tuple{}) = false
-@inline _any_signal_just_synced(old::Tuple, new::Tuple) =
-    (
-        !is_bit_or_secondary_code_synced(first(old)) &&
-        is_bit_or_secondary_code_synced(first(new))
-    ) || _any_signal_just_synced(Base.tail(old), Base.tail(new))
+@inline _any_signal_just_synced(old::Tuple, new::Tuple) = any(map(_just_synced, old, new))
+@inline _just_synced(old, new) =
+    !is_bit_or_secondary_code_synced(old) && is_bit_or_secondary_code_synced(new)
 
 # Snap `code_phase` into the secondary-code window of the synced signal with the
 # longest `primary × secondary` length, whose `get_secondary_code_phase` pins the
