@@ -413,7 +413,7 @@ A single-band `TrackState` can still be tracked with a bare buffer, `track!(buf,
 
 ```@docs
 SignalGroup
-SignalGroups
+Tracking.SignalGroups
 ```
 
 ### Band routing
@@ -448,7 +448,7 @@ The trailing `sig` selector is either:
 |----------|---------|
 | `get_prn` | PRN number. |
 | `get_num_ants` | Number of antenna elements. |
-| `get_code_phase` | Shared code phase (wraps at [`current_code_phase_period`](@ref)). |
+| `get_code_phase` | Shared code phase (wraps at [`current_code_phase_period`](@ref Tracking.current_code_phase_period)). |
 | `get_code_doppler` | Shared code Doppler. |
 | `get_carrier_phase` | Shared carrier phase in cycles. |
 | [`calc_carrier_phase_correction`](@ref TrackingLoops.calc_carrier_phase_correction(::TrackState, ::Union{Integer, Symbol, Val}, ::Any)) | What the tracking loop adds to `get_carrier_phase` for the carrier-phase measurement (vector loop only). |
@@ -464,10 +464,10 @@ The trailing `sig` selector is either:
 | `get_last_filtered_prompt` | Filtered prompt of the last completed predetection integration. |
 | `get_last_num_code_periods` | Primary code periods of the last completed predetection integration. |
 | `get_last_coherent_integration_time` | Predetection integration time `T` of the last completed integration; the post-integration SNR is C/N₀ × `T`. |
-| `get_post_corr_filter` | The post-correlation filter. |
-| `get_cn0_estimator` | The CN0 estimator. |
+| `Tracking.get_post_corr_filter` | The post-correlation filter. |
+| `Tracking.get_cn0_estimator` | The CN0 estimator. |
 | `estimate_cn0` | CN0 estimate in dB-Hz. |
-| `get_soft_bits` / `get_num_bits` | Decoded soft bits (sign = the hard bit), bit count. |
+| `get_soft_bits` / `get_num_bits` | Demodulated soft bits (sign = the hard bit), bit count. |
 | `get_num_integrated_samples` | Number of samples accumulated into the current integration so far. |
 | `is_bit_or_secondary_code_synced` | `true` once bit/secondary-code synchronization has been achieved. |
 
@@ -498,7 +498,7 @@ julia> get_num_bits(track_state, :modern_gps, 11, GPSL1CA)  # per-signal by type
 ### Group accessors
 
 ```@docs
-TrackedSatDicts
+Tracking.TrackedSatDicts
 get_tracked_sats
 get_tracked_sat
 get_signal
@@ -529,10 +529,15 @@ get_loop_state(::TrackedSat)
 ```@docs
 TrackedSignal
 get_correlator_bank(::TrackedSignal)
+get_last_correlator_bank(::TrackedSignal)
 get_last_filtered_prompt(::TrackedSignal)
 get_last_num_code_periods(::TrackedSignal)
 TrackingLoops.get_last_coherent_integration_time(::TrackedSignal)
 get_filtered_prompts(::TrackedSignal)
+get_bit_synchronizer(::TrackedSignal)
+get_num_bits(::TrackedSignal)
+get_num_integrated_samples(::TrackedSignal)
+get_preferred_num_code_periods_to_integrate(::TrackedSignal)
 ```
 
 The other per-signal accessors also take a `TrackedSignal`, as does `get_signal(tsig)`, the signal instance.
