@@ -160,7 +160,9 @@ OneBitDownconvertAndCorrelator
 OneBitThreadedDownconvertAndCorrelator
 TwoBitDownconvertAndCorrelator
 TwoBitThreadedDownconvertAndCorrelator
-AbstractDownconvertAndCorrelator
+Tracking.AbstractDownconvertAndCorrelator
+Tracking.downconvert_and_correlate
+Tracking.downconvert_and_correlate!
 ```
 
 Correlator sample shifts and the early/late spacing are documented in [Correlator](correlator.md#Sample-shifts).
