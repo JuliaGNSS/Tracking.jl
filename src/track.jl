@@ -136,7 +136,7 @@ function track!(
     nco_update_interval = nothing,
 )
     _validate_measurements(track_state, measurements)
-    reset_start_sample_and_bit_buffer!(track_state)
+    _prepare_for_new_buffer!(track_state)
     nco_update_interval = _resolve_nco_update_interval(nco_update_interval, track_state)
     _validate_nco_update_interval(nco_update_interval, measurements)
     # Per NCO update span, one correlate pass at fixed NCO Doppler, then one estimate that
@@ -218,11 +218,13 @@ end
 @inline function _nco_updates_left(nco_update_interval, nco_update_index::Int, measurements)
     for m in measurements
         n = get_num_samples(m)
-        _nco_update_last_sample(
-            nco_update_interval,
-            nco_update_index - 1,
-            m.sampling_frequency,
-            n,
+        last(
+            _nco_update_sample_range(
+                nco_update_interval,
+                nco_update_index - 1,
+                m.sampling_frequency,
+                n,
+            ),
         ) < n && return true
     end
     false
