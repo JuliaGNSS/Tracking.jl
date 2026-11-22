@@ -82,7 +82,7 @@ In the TrackingLoops manual:
 ## Re-initialising the loop states
 
 After changing a signal's integration length with
-[`set_preferred_num_code_blocks_to_integrate!`](@ref), re-initialise the affected
+[`set_preferred_num_code_periods_to_integrate!`](@ref), re-initialise the affected
 loop states so the old integration length's filter state does not leak into the new
 one.
 
