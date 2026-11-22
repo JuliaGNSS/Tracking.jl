@@ -1,37 +1,18 @@
-# Shared helper for building an `AcquisitionResults` across the Acquisition
-# versions in test/Project.toml's compat range:
-#   * v1            — 11 positional fields.
-#   * v2.0 – v2.4   — added num_blocks/block_size (FM-DBZP backend) → 13 fields.
-#   * v2.5+         — added secondary_code_phase (after code_phase) and
-#                     num_secondary_rotations (last) → 15 fields.
+# Shared helper for building an `AcquisitionResults` through Acquisition 4's keyword
+# constructor.
 #
 # The including module imports `Acquisition` and `AcquisitionResults`.
 function _make_acq(signal, prn, code_phase, carrier_doppler; noise_power = 1.0)
-    args = (
+    AcquisitionResults(;
         signal,
         prn,
-        5e6Hz,
+        sampling_frequency = 5e6Hz,
         carrier_doppler,
         code_phase,
-        45.0,
+        cn0 = 45.0 * Unitful.dBHz,
         noise_power,
-        10.0,
-        1,
-        randn(10, 10),
-        -500:100.0:500,
+        peak_to_noise_ratio = 10.0,
+        doppler_bins = -500:100.0:500,
+        power_bins = randn(10, 10),
     )
-    if pkgversion(Acquisition) >= v"2.5"
-        AcquisitionResults(
-            args[1:5]...,
-            nothing,
-            args[6:end]...,
-            1,
-            length(-500:100.0:500),
-            1,
-        )
-    elseif pkgversion(Acquisition) >= v"2"
-        AcquisitionResults(args..., 1, length(-500:100.0:500))
-    else
-        AcquisitionResults(args...)
-    end
 end
