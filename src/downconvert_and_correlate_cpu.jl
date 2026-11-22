@@ -329,20 +329,20 @@ function _update_tracked_sat_correlator_bank(
     dc::AbstractDownconvertAndCorrelator,
     samples,
     num_buffer_samples,
-    chunk_last_sample,
+    nco_update_last_sample,
     sampling_frequency,
     intermediate_frequency,
     stop_before_partial::Bool = false,
 )
     # Each sub-step runs to the nearest code-block boundary of any signal (or the
-    # chunk end), so a chunk yields 0, 1 or several outputs per signal; a partial at
-    # the chunk end carries in the correlator bank. The NCO Doppler is untouched here.
+    # span's end), so an NCO update span yields 0, 1 or several outputs per signal; a
+    # partial at its end carries in the correlator bank. The NCO Doppler is untouched here.
     #
-    # `stop_before_partial = true` leaves the trailing partial to the next chunk's
+    # `stop_before_partial = true` leaves the trailing partial to the next span's
     # pass, which then integrates boundary to boundary at the Doppler the estimator
     # wrote in between: every completed integration sees a single Doppler. A final
     # pass without the flag drains the buffer's trailing partial.
-    while sat.signal_start_sample <= chunk_last_sample
+    while sat.signal_start_sample <= nco_update_last_sample
         samples_to_integrate, per_signal_completed = _calc_min_samples_and_completed(
             sat.signals,
             sat.signal_start_sample,
@@ -350,10 +350,10 @@ function _update_tracked_sat_correlator_bank(
             sat.code_doppler,
             sat.code_phase,
             num_buffer_samples,
-            chunk_last_sample,
+            nco_update_last_sample,
         )
         samples_to_integrate == 0 && break
-        # A sub-step that completes no signal is the chunk-clamped trailing partial.
+        # A sub-step that completes no signal is the span-clamped trailing partial.
         stop_before_partial && !_any_of_tuple(per_signal_completed) && break
         carrier_frequency = sat.carrier_doppler + intermediate_frequency
         new_signals_data = _correlate_signals(
@@ -382,8 +382,8 @@ function _update_tracked_sat_correlator_bank(
     return sat
 end
 
-# The MIN over all signals' samples-to-next-boundary, clamped to the chunk end
-# (boundaries and replica sizing still see the whole buffer), and which signals
+# The MIN over all signals' samples-to-next-boundary, clamped to the NCO update span's
+# end (boundaries and replica sizing still see the whole buffer), and which signals
 # that completes.
 @inline function _calc_min_samples_and_completed(
     signals::Tuple,
@@ -392,7 +392,7 @@ end
     code_doppler,
     code_phase,
     num_buffer_samples,
-    chunk_last_sample,
+    nco_update_last_sample,
 )
     per_signal_to_boundary = _per_signal_samples_to_boundary(
         signals,
@@ -402,7 +402,7 @@ end
         num_buffer_samples,
     )
     samples_to_integrate = _min_of_tuple(per_signal_to_boundary)
-    samples_left = chunk_last_sample - signal_start_sample + 1
+    samples_left = nco_update_last_sample - signal_start_sample + 1
     samples_to_integrate = min(samples_to_integrate, samples_left)
     per_signal_completed = _flag_completed(per_signal_to_boundary, samples_to_integrate)
     return samples_to_integrate, per_signal_completed
@@ -701,22 +701,22 @@ In-place version: writes the new `TrackedSat` values into each group's existing
 storage (threaded `@batch` iterations write disjoint slots) and returns
 `track_state`. Allocation-free in steady state, see [`track!`](@ref).
 
-`chunk_duration` and `chunk_index` restrict the pass to one chunk of a fixed per-band
-time grid: each satellite integrates up to sample
-`min(round((chunk_index + 1) * chunk_duration * sampling_frequency), num_samples)`,
-re-anchored to the absolute `chunk_index` so rounding never drifts and bands stay
-aligned. `chunk_duration = nothing` (the default) consumes the whole buffer. Every
+`nco_update_interval` and `nco_update_index` restrict the pass to one NCO update span of a
+fixed per-band time grid: each satellite integrates up to sample
+`min(round((nco_update_index + 1) * nco_update_interval * sampling_frequency), num_samples)`,
+re-anchored to the absolute `nco_update_index` so rounding never drifts and bands stay
+aligned. `nco_update_interval = nothing` (the default) consumes the whole buffer. Every
 completed integration is snapshotted into its signal's `correlator_bank_outputs`; only the
 trailing partial stays in the live correlator.
 
 `stop_before_partial = true` stops each satellite at its last code-block boundary
-inside the chunk, leaving the trailing partial to the next chunk's pass at the
+inside the span, leaving the trailing partial to the next span's pass at the
 Doppler the estimator writes in between (as `track!` does). Default `false`.
 
 `samples_unchanged = true` promises every band's buffer holds the same content as on
 the previous call with this `dc`, so backends may reuse sample-derived caches (the
 bit-wise backends skip re-packing their band sign planes). `track!` passes it on every
-chunk after the first; keep the default `false` whenever a buffer may have been
+NCO update span after the first; keep the default `false` whenever a buffer may have been
 refilled.
 
 `measure_noise = false` (default `true`) leaves every
@@ -735,8 +735,8 @@ function downconvert_and_correlate!(
     dc::AbstractDownconvertAndCorrelator,
     measurements::BandMeasurements,
     track_state::TrackState;
-    chunk_index::Int = 0,
-    chunk_duration = nothing,
+    nco_update_index::Int = 0,
+    nco_update_interval = nothing,
     stop_before_partial::Bool = false,
     samples_unchanged::Bool = false,
     measure_noise::Bool = true,
@@ -746,16 +746,21 @@ function downconvert_and_correlate!(
     # typed; the empty arm is the `()` specialisation the group tail compiles anyway.
     groups = Tuple(track_state.groups)
     if measure_noise
-        noise_items =
-            _noise_items(dc, track_state, measurements, chunk_index, chunk_duration)
+        noise_items = _noise_items(
+            dc,
+            track_state,
+            measurements,
+            nco_update_index,
+            nco_update_interval,
+        )
         _dc_groups!(
             groups,
             noise_items,
             _num_noise_items(noise_items),
             dc,
             measurements,
-            chunk_index,
-            chunk_duration,
+            nco_update_index,
+            nco_update_interval,
             stop_before_partial,
             samples_unchanged,
         )
@@ -766,8 +771,8 @@ function downconvert_and_correlate!(
             0,
             dc,
             measurements,
-            chunk_index,
-            chunk_duration,
+            nco_update_index,
+            nco_update_interval,
             stop_before_partial,
             samples_unchanged,
         )
@@ -775,7 +780,7 @@ function downconvert_and_correlate!(
     return track_state
 end
 
-# Walk the groups, handing the chunk's noise work to the first. The items carry
+# Walk the groups, handing the span's noise work to the first. The items carry
 # their own band measurement and signal; they only ride that group's loop, so on a
 # threaded backend the despread runs alongside the satellite correlations. Handing
 # them to one group (not every `_dc_one_group!`) despreads each signal exactly once
@@ -787,8 +792,8 @@ end
     n_noise::Int,
     dc,
     measurements,
-    chunk_index,
-    chunk_duration,
+    nco_update_index,
+    nco_update_interval,
     stop_before_partial,
     samples_unchanged,
 )
@@ -796,8 +801,8 @@ end
         first(groups),
         dc,
         measurements,
-        chunk_index,
-        chunk_duration,
+        nco_update_index,
+        nco_update_interval,
         stop_before_partial,
         samples_unchanged,
         noise_items,
@@ -809,14 +814,14 @@ end
         0,
         dc,
         measurements,
-        chunk_index,
-        chunk_duration,
+        nco_update_index,
+        nco_update_interval,
         stop_before_partial,
         samples_unchanged,
     )
 end
 
-# The chunk's noise work: one descriptor per measured signal, keyed off
+# The span's noise work: one descriptor per measured signal, keyed off
 # `noise_estimators`, so a signal two groups carry is measured once. Resolved on the
 # caller's thread, so `_check_sample_type` still throws its `ArgumentError` before
 # any kernel, and parked behind one pointer for the `@batch` closure (see
@@ -825,13 +830,13 @@ end
 # Walked by tuple recursion, as estimator types differ per signal and a runtime loop
 # would allocate. Only type-domain decisions are made here (a signal no group tracks,
 # a band without samples), so the tuple's length depends on types alone; an
-# out-of-range chunk is left to `update_noise!`'s `num_samples > 0` guard.
+# out-of-range span is left to `update_noise!`'s `num_samples > 0` guard.
 @inline function _noise_items(
     dc::AbstractDownconvertAndCorrelator,
     track_state::TrackState,
     measurements::BandMeasurements,
-    chunk_index::Int,
-    chunk_duration,
+    nco_update_index::Int,
+    nco_update_interval,
 )
     noise_estimators = track_state.noise_estimators
     _park_noise_items!(
@@ -842,8 +847,8 @@ end
             dc,
             track_state.groups,
             measurements,
-            chunk_index,
-            chunk_duration,
+            nco_update_index,
+            nco_update_interval,
         ),
     )
 end
@@ -902,8 +907,8 @@ const _NoiseWork = Union{Tuple{},Base.RefValue{<:Tuple}}
     dc::AbstractDownconvertAndCorrelator,
     groups::SignalGroups,
     measurements::BandMeasurements,
-    chunk_index::Int,
-    chunk_duration,
+    nco_update_index::Int,
+    nco_update_interval,
 ) where {K}
     (
         _noise_item(
@@ -912,8 +917,8 @@ const _NoiseWork = Union{Tuple{},Base.RefValue{<:Tuple}}
             dc,
             groups,
             measurements,
-            chunk_index,
-            chunk_duration,
+            nco_update_index,
+            nco_update_interval,
         )...,
         _noise_items_walk(
             Val(Base.tail(K)),
@@ -921,8 +926,8 @@ const _NoiseWork = Union{Tuple{},Base.RefValue{<:Tuple}}
             dc,
             groups,
             measurements,
-            chunk_index,
-            chunk_duration,
+            nco_update_index,
+            nco_update_interval,
         )...,
     )
 end
@@ -935,8 +940,8 @@ end
     dc::AbstractDownconvertAndCorrelator,
     groups::SignalGroups,
     measurements::BandMeasurements,
-    chunk_index::Int,
-    chunk_duration,
+    nco_update_index::Int,
+    nco_update_interval,
 ) where {K}
     # A signal no group tracks measures nothing: the correlator-ingest case, whose
     # window `append_noise_observation!` fills.
@@ -956,15 +961,15 @@ end
     ((
         estimator,
         m,
-        _chunk_first_sample(
-            chunk_duration,
-            chunk_index,
+        _nco_update_first_sample(
+            nco_update_interval,
+            nco_update_index,
             m.sampling_frequency,
             num_buffer_samples,
         ),
-        _chunk_last_sample(
-            chunk_duration,
-            chunk_index,
+        _nco_update_last_sample(
+            nco_update_interval,
+            nco_update_index,
             m.sampling_frequency,
             num_buffer_samples,
         ),
@@ -1017,40 +1022,60 @@ end
     _first_signal_with_id(Base.tail(signals), Val(K))
 end
 
-# Last sample (inclusive) of the chunk on the per-band time grid, anchored to the
-# absolute `chunk_index` so rounding never drifts; `nothing` is the whole buffer.
-@inline _chunk_last_sample(::Nothing, chunk_index, sampling_frequency, num_samples) =
-    num_samples
-@inline function _chunk_last_sample(
-    chunk_duration,
-    chunk_index,
+# Last sample (inclusive) of the NCO update span on the per-band time grid, anchored to
+# the absolute `nco_update_index` so rounding never drifts; `nothing` is the whole buffer.
+@inline _nco_update_last_sample(
+    ::Nothing,
+    nco_update_index,
+    sampling_frequency,
+    num_samples,
+) = num_samples
+@inline function _nco_update_last_sample(
+    nco_update_interval,
+    nco_update_index,
     sampling_frequency,
     num_samples,
 )
-    grid = uconvert(NoUnits, (chunk_index + 1) * chunk_duration * sampling_frequency)
+    grid =
+        uconvert(NoUnits, (nco_update_index + 1) * nco_update_interval * sampling_frequency)
     min(round(Int, grid), num_samples)
 end
 
-# First sample (inclusive) of the chunk, where the noise measurement starts. Not
-# derived from `_chunk_last_sample(…, chunk_index - 1, …) + 1` without chunking, which
-# would be `num_samples + 1` and measure nothing.
-@inline _chunk_first_sample(::Nothing, chunk_index, sampling_frequency, num_samples) = 1
-@inline _chunk_first_sample(chunk_duration, chunk_index, sampling_frequency, num_samples) =
-    _chunk_last_sample(chunk_duration, chunk_index - 1, sampling_frequency, num_samples) + 1
+# First sample (inclusive) of the NCO update span, where the noise measurement starts.
+# Not derived from `_nco_update_last_sample(…, nco_update_index - 1, …) + 1`, which for
+# `nothing` would be `num_samples + 1` and measure nothing.
+@inline _nco_update_first_sample(
+    ::Nothing,
+    nco_update_index,
+    sampling_frequency,
+    num_samples,
+) = 1
+@inline _nco_update_first_sample(
+    nco_update_interval,
+    nco_update_index,
+    sampling_frequency,
+    num_samples,
+) =
+    _nco_update_last_sample(
+        nco_update_interval,
+        nco_update_index - 1,
+        sampling_frequency,
+        num_samples,
+    ) + 1
 
 # Per-backend sample-type check before any kernel runs; the integer backends reject
 # non-`Complex{Int16}` buffers with an `ArgumentError`.
 @inline _check_sample_type(::AbstractDownconvertAndCorrelator, m) = nothing
 
-# Per-group body shared by every backend. `noise_items` / `n_noise` are the chunk's
+# Per-group body shared by every backend. `noise_items` / `n_noise` are the span's
 # noise despreads, non-empty for one group (see `_dc_groups!`); they carry their own
 # band measurement, and an empty group still runs to carry them.
 @inline function _dc_one_group!(
     g::SignalGroup,
     dc::AbstractDownconvertAndCorrelator,
     measurements::BandMeasurements,
-    chunk_index::Int,
-    chunk_duration,
+    nco_update_index::Int,
+    nco_update_interval,
     stop_before_partial::Bool,
     # Only the bit-wise backends act on it.
     samples_unchanged::Bool,
@@ -1062,9 +1087,9 @@ end
     m = measurements[get_band_id(g.band)]
     _check_sample_type(dc, m)
     num_buffer_samples = get_num_samples(m)
-    chunk_last_sample = _chunk_last_sample(
-        chunk_duration,
-        chunk_index,
+    nco_update_last_sample = _nco_update_last_sample(
+        nco_update_interval,
+        nco_update_index,
         m.sampling_frequency,
         num_buffer_samples,
     )
@@ -1075,7 +1100,7 @@ end
         n_noise,
         m.samples,
         num_buffer_samples,
-        chunk_last_sample,
+        nco_update_last_sample,
         m.sampling_frequency,
         m.intermediate_frequency,
         stop_before_partial,
