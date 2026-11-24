@@ -40,7 +40,7 @@ satellites. The signal path (downconvert, correlate) is loop-agnostic and passes
 
 4. **A TrackingLoops `reinit_loop_state` method** re-initialising a satellite's
    loop state at its current Dopplers, keeping what the tracking loop chooses (e.g.
-   bandwidths); [`reset_loop_filters!`](@ref) calls it:
+   bandwidths); [`reinit_loop_states!`](@ref) calls it:
 
    ```julia
    TrackingLoops.reinit_loop_state(::MyTrackingLoop, loop_state, carrier_doppler, code_doppler) =
@@ -270,7 +270,7 @@ tracking loop with its input.
 
 In the vector loop the navigation filter alone sets a satellite's carrier NCO; a
 residual PLL follows the carrier on the prompts without steering it, and
-`get_carrier_loop_stage` reports `VECTOR_LOOP`. [`reset_loop_filters!`](@ref)
+`get_carrier_loop_stage` reports `VECTOR_LOOP`. [`reinit_loop_states!`](@ref)
 re-initialises the inner loop and keeps the satellite in the vector loop: it drops the
 code correction (the converged Dopplers contain it) until the filter's next update,
 and keeps the carrier command (they do not).

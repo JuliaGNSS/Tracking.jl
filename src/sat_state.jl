@@ -715,7 +715,7 @@ TrackingLoops' four-argument one.
 
 It must be **pure**: it also builds the PRN-0 template sat that fixes a group's
 slot type, probes types when validating pre-built sats, and re-seeds in
-[`reset_loop_filters!`](@ref). Register satellites in shared state in
+[`reinit_loop_states!`](@ref). Register satellites in shared state in
 [`update_tracking_loop_on_new_sats`](@ref Tracking.update_tracking_loop_on_new_sats) instead.
 """
 init_loop_state(tracking_loop::AbstractTrackingLoop, sat::TrackedSat) = init_loop_state(
