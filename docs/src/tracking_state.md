@@ -212,7 +212,7 @@ julia> get_carrier_doppler(track_state, :modern_gps, 11)
 1234.0 Hz
 ```
 
-Put a pilot first where there is one: without data bits the PLL can integrate longer. The data signals still decode their bits, each with its own `bit_synchronizer`.
+Put a pilot first where there is one: without data bits the PLL can integrate coherently for longer. The data signals still decode their bits, each with its own `bit_synchronizer`.
 
 Signals with different code periods (L1 C/A 1 ms, L1C-P 10 ms) each complete integrations on their own boundaries; the scalar tracking loops update the Doppler from the driver's integrations (see [NCO updates](track.md#NCO-updates)).
 
@@ -435,8 +435,8 @@ The trailing `sig` selector is either:
 | `get_last_num_code_periods` | Primary code periods of the latest integration. |
 | `get_last_coherent_integration_time` | Coherent integration time `T` of the latest integration; the post-integration SNR is C/N₀ × `T`. |
 | `Tracking.get_post_corr_filter` | The post-correlation filter. |
-| `Tracking.get_cn0_estimator` | The CN0 estimator. |
-| `estimate_cn0` | CN0 estimate in dB-Hz. |
+| `Tracking.get_cn0_estimator` | The C/N₀ estimator. |
+| `estimate_cn0` | C/N₀ estimate in dB-Hz. |
 | `get_soft_bits` / `get_num_bits` | Demodulated soft bits (sign = the hard bit), bit count. |
 | `get_num_integrated_samples` | Number of samples accumulated into the current integration so far. |
 | `is_bit_or_secondary_code_synced` | `true` once bit/secondary-code synchronization is achieved. |
