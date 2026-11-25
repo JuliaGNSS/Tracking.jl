@@ -1258,22 +1258,22 @@ get_band_ids(ts) == (:L1, :L5)
     _band_ids_in_groups(Tuple(track_state.groups), ())
 
 # TrackingLoops' navigation-solution interface, forwarded to the tracking loop (the
-# scalar loops answer `nothing`).
-TrackingLoops.get_navigation_solution(track_state::TrackState) =
-    TrackingLoops.get_navigation_solution(track_state.tracking_loop)
-TrackingLoops.get_navigation_status(track_state::TrackState) =
-    TrackingLoops.get_navigation_status(track_state.tracking_loop)
-TrackingLoops.get_navigation_update_index(track_state::TrackState) =
-    TrackingLoops.get_navigation_update_index(track_state.tracking_loop)
-TrackingLoops.get_navigation_elapsed_time(track_state::TrackState) =
-    TrackingLoops.get_navigation_elapsed_time(track_state.tracking_loop)
-TrackingLoops.get_satellite_report(
+# scalar loops answer `nothing`) and re-exported.
+get_navigation_solution(track_state::TrackState) =
+    get_navigation_solution(track_state.tracking_loop)
+get_navigation_status(track_state::TrackState) =
+    get_navigation_status(track_state.tracking_loop)
+get_navigation_update_index(track_state::TrackState) =
+    get_navigation_update_index(track_state.tracking_loop)
+get_navigation_elapsed_time(track_state::TrackState) =
+    get_navigation_elapsed_time(track_state.tracking_loop)
+get_satellite_report(
     track_state::TrackState,
     signal::AbstractGNSSSignal,
     prn::Integer,
-) = TrackingLoops.get_satellite_report(track_state.tracking_loop, signal, prn)
-TrackingLoops.get_decoder(
+) = get_satellite_report(track_state.tracking_loop, signal, prn)
+get_decoder(
     track_state::TrackState,
     signal::AbstractGNSSSignal,
     prn::Integer,
-) = TrackingLoops.get_decoder(track_state.tracking_loop, signal, prn)
+) = get_decoder(track_state.tracking_loop, signal, prn)
