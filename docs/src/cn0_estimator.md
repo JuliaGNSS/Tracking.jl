@@ -136,7 +136,10 @@ julia> using Tracking, TrackingLoops, GNSSSignals
 
 julia> using Tracking: Hz
 
-julia> track_state = TrackState(; signal = GPSL1CA());
+julia> track_state = TrackState(;
+           signal = GPSL1CA(),
+           cn0_estimator = NoiseReferencedCN0Estimator(; num_averaged_integrations = 200),
+       );
 
 julia> sat = TrackedSat(
            GPSL1CA(),
@@ -318,6 +321,9 @@ implement:
 
   - `TrackingLoops.update!(cn0_estimator::MyCN0Estimator, prompt)`, returning a new
     estimator with the prompt added;
+  - `Base.copy(cn0_estimator::MyCN0Estimator)`, returning an estimator with buffers of
+    its own (one without buffers returns itself): each signal and each satellite added
+    with [`add_satellite!`](@ref) gets a copy;
   - `estimate_cn0(cn0_estimator::MyCN0Estimator, coherent_integration_time)`,
     returning `dB-Hz`; `coherent_integration_time` is the last integration's, i.e.
     [`get_last_coherent_integration_time`](@ref).
@@ -338,6 +344,8 @@ julia> using Tracking: Hz
 julia> struct MyCN0Estimator <: TrackingLoops.AbstractCN0Estimator end
 
 julia> TrackingLoops.update!(estimator::MyCN0Estimator, prompt) = estimator;
+
+julia> Base.copy(estimator::MyCN0Estimator) = estimator;
 
 julia> TrackingLoops.estimate_cn0(::MyCN0Estimator, coherent_integration_time) = 42.0 * Tracking.dBHz;
 
