@@ -229,7 +229,9 @@ get_cn0_estimator(t::TrackedSignal) = t.post_correlation_state.cn0_estimator
 $(SIGNATURES)
 
 The signal's [`BitSynchronizer`](@extref TrackingLoops.BitSynchronizer): bit or
-secondary-code sync and the soft bits for the decoder.
+secondary-code sync and the soft bits for the decoder. Not exported: its readers
+(`get_soft_bits`, `get_num_bits`, `is_bit_or_secondary_code_synced`,
+`get_bit_polarity`, `get_num_code_periods_into_bit`) are.
 """
 get_bit_synchronizer(t::TrackedSignal) = t.post_correlation_state.bit_synchronizer
 get_soft_bits(t::TrackedSignal) = get_soft_bits(get_bit_synchronizer(t))
@@ -242,6 +244,24 @@ The number of soft bits in the bit synchronizer (see `get_soft_bits`).
 get_num_bits(t::TrackedSignal) = length(get_bit_synchronizer(t))
 is_bit_or_secondary_code_synced(t::TrackedSignal) =
     is_bit_or_secondary_code_synced(get_bit_synchronizer(t))
+
+"""
+$(SIGNATURES)
+
+The sign the bits were found at once
+[`is_bit_or_secondary_code_synced`](@extref TrackingLoops.is_bit_or_secondary_code_synced):
+`-1` if they come inverted, `+1` if not, `0` before sync.
+"""
+get_bit_polarity(t::TrackedSignal) = get_bit_polarity(t.post_correlation_state)
+
+"""
+$(SIGNATURES)
+
+The code periods integrated into the current navigation bit since its edge, once
+synced; `0` before sync.
+"""
+get_num_code_periods_into_bit(t::TrackedSignal) =
+    get_num_code_periods_into_bit(t.post_correlation_state)
 
 """
 $(SIGNATURES)
@@ -622,6 +642,10 @@ get_soft_bits(sat::TrackedSat, sel...) = get_soft_bits(_find_signal(sat.signals,
 get_num_bits(sat::TrackedSat, sel...) = get_num_bits(_find_signal(sat.signals, sel...))
 is_bit_or_secondary_code_synced(sat::TrackedSat, sel...) =
     is_bit_or_secondary_code_synced(_find_signal(sat.signals, sel...))
+get_bit_polarity(sat::TrackedSat, sel...) =
+    get_bit_polarity(_find_signal(sat.signals, sel...))
+get_num_code_periods_into_bit(sat::TrackedSat, sel...) =
+    get_num_code_periods_into_bit(_find_signal(sat.signals, sel...))
 get_num_integrated_samples(sat::TrackedSat, sel...) =
     get_num_integrated_samples(_find_signal(sat.signals, sel...))
 get_correlator_bank_outputs(sat::TrackedSat, sel...) =
