@@ -10,7 +10,7 @@ jobs:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     env:
-      # The Flexiband integration test downloads a 1.6 GB capture. It is
+      # The Flexiband integration test downloads 1 GB of a recording. It is
       # opt-in (skipped unless this is "true"), so a plain local `]test` never
       # triggers the download. Run it on a single job (Linux / Julia 1), so
       # the matrix stays fast and the download is cached once for one OS
@@ -34,24 +34,24 @@ jobs:
         with:
           version: ${{ matrix.version }}
       # cache-scratchspaces is disabled because the only scratchspace content
-      # is the 1.6 GB Flexiband capture, which the dedicated fixed-key cache
+      # is the 1 GB of the Flexiband recording, which the dedicated fixed-key cache
       # step below already pins. julia-actions/cache uses a per-run key, so it
-      # would re-upload the capture on every run and double-store it against
+      # would re-upload the recording on every run and double-store it against
       # the 10 GB repo cache limit.
       - uses: julia-actions/cache@v3
         with:
           cache-scratchspaces: 'false'
-      # Cache the 1.6 GB Flexiband capture that the integration test downloads
+      # Cache the 1 GB of the Flexiband recording that the integration test downloads
       # into Tracking's Scratch.jl scratchspace, so it is fetched once and
       # reused across runs instead of re-downloaded on every job. The key is
-      # fixed (the capture never changes) → bump the suffix to invalidate.
+      # fixed (the recording never changes) → bump the suffix to invalidate.
       # Only on the job that actually runs the integration test.
-      - name: Cache Flexiband integration-test capture
+      - name: Cache Flexiband integration-test recording
         if: matrix.os == 'ubuntu-latest' && matrix.version == '1'
         uses: actions/cache@v6
         with:
-          path: ~/.julia/scratchspaces/10b2438b-ffd4-5096-aa58-44041d5c8f3b/flexiband_iii_7a
-          key: flexiband-iii-7a-short-v1
+          path: ~/.julia/scratchspaces/10b2438b-ffd4-5096-aa58-44041d5c8f3b/flexiband_roof
+          key: flexiband-roof-210s-prefix-v2
       - uses: julia-actions/julia-runtest@v1
       - uses: julia-actions/julia-processcoverage@v1
       - uses: codecov/codecov-action@v7
