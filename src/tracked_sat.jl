@@ -39,18 +39,11 @@ function validate_preferred_num_code_periods_to_integrate(
     )
     num_code_periods_per_bit = get_code_periods_per_bit(signal)
     num_code_periods_per_bit == 0 && return nothing
-    if num_code_periods_per_bit % preferred_num_code_periods != 0
-        valid = filter(d -> num_code_periods_per_bit % d == 0, 1:num_code_periods_per_bit)
-        throw(
-            ArgumentError(
-                "preferred_num_code_periods_to_integrate = $preferred_num_code_periods " *
-                "must evenly divide the $num_code_periods_per_bit code periods " *
-                "of one bit of $(get_signal_name(signal)) — an integration " *
-                "straddling a bit boundary would never emit a bit. Valid values: " *
-                "$(join(valid, ", ")).",
-            ),
-        )
-    end
+    num_code_periods_per_bit % preferred_num_code_periods == 0 || throw(
+        ArgumentError(
+            "preferred_num_code_periods_to_integrate = $preferred_num_code_periods must divide the $num_code_periods_per_bit code periods of one bit",
+        ),
+    )
     nothing
 end
 
