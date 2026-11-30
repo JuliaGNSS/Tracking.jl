@@ -949,12 +949,12 @@ function calc_carrier_phase_correction(
     # Every integration stores its band's sampling frequency in the post-correlation
     # state; before the first it is still NaN, but TrackingLoops returns a correction of
     # 0 then without reading it.
-    sampling_frequency = first(sat.signals).post_correlation_state.sampling_frequency
+    sampling_freq = first(sat.signals).post_correlation_state.sampling_frequency
     calc_carrier_phase_correction(
         sat.loop_state,
         _software_nco_command(sat),
         band_grid_index,
-        sampling_frequency,
+        sampling_freq,
     )
 end
 
@@ -1358,15 +1358,9 @@ get_navigation_update_index(track_state::TrackState) =
     get_navigation_update_index(track_state.tracking_loop)
 get_navigation_elapsed_time(track_state::TrackState) =
     get_navigation_elapsed_time(track_state.tracking_loop)
-get_satellite_report(
-    track_state::TrackState,
-    signal::AbstractGNSSSignal,
-    prn::Integer,
-) = get_satellite_report(track_state.tracking_loop, signal, prn)
-get_decoder(
-    track_state::TrackState,
-    signal::AbstractGNSSSignal,
-    prn::Integer,
-) = get_decoder(track_state.tracking_loop, signal, prn)
+get_satellite_report(track_state::TrackState, signal::AbstractGNSSSignal, prn::Integer) =
+    get_satellite_report(track_state.tracking_loop, signal, prn)
+get_decoder(track_state::TrackState, signal::AbstractGNSSSignal, prn::Integer) =
+    get_decoder(track_state.tracking_loop, signal, prn)
 get_vector_tracking_members(track_state::TrackState) =
     get_vector_tracking_members(track_state.tracking_loop)

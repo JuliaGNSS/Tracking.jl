@@ -168,9 +168,9 @@ end
     correlator_sample_offsets,
     code_phase,
     carrier_phase,
-    code_frequency,
-    carrier_frequency,
-    sampling_frequency,
+    code_freq,
+    carrier_freq,
+    sampling_freq,
     sample_range,
     code_replica_size,
     use_band_cache::Bool = true,
@@ -181,8 +181,8 @@ end
         gen_code_replica!(
             code_replica,
             signal,
-            code_frequency,
-            sampling_frequency,
+            code_freq,
+            sampling_freq,
             code_phase,
             sample_range,
             correlator_sample_offsets,
@@ -194,8 +194,8 @@ end
             samples,
             code_replica,
             correlator_sample_offsets,
-            carrier_frequency,
-            sampling_frequency,
+            carrier_freq,
+            sampling_freq,
             carrier_phase,
             sample_range,
         )::typeof(correlator_bank)
@@ -210,8 +210,8 @@ end
     samples,
     code_replica,
     correlator_sample_offsets::SVector,
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     carrier_phase,
     sample_range,
 ) where {M}
@@ -220,8 +220,8 @@ end
         samples,
         code_replica,
         correlator_sample_offsets,
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         carrier_phase,
         sample_range,
     )::typeof(correlator_bank)
@@ -233,8 +233,8 @@ end
     samples,
     code_replica,
     correlator_sample_offsets::AbstractVector,
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     carrier_phase,
     sample_range,
 ) where {M}
@@ -245,8 +245,8 @@ end
             samples,
             code_replica,
             correlator_sample_offsets,
-            carrier_frequency,
-            sampling_frequency,
+            carrier_freq,
+            sampling_freq,
             carrier_phase,
             sample_range,
             tile_re,
@@ -262,8 +262,8 @@ end
     samples,
     code_replica,
     correlator_sample_offsets::SVector,
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     carrier_phase,
     sample_range,
 ) where {M}
@@ -272,8 +272,8 @@ end
         samples,
         code_replica,
         correlator_sample_offsets,
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         carrier_phase,
         sample_range,
     )::typeof(correlator_bank)
@@ -284,8 +284,8 @@ end
     samples,
     code_replica,
     correlator_sample_offsets::AbstractVector,
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     carrier_phase,
     sample_range,
 ) where {M}
@@ -297,8 +297,8 @@ end
         samples,
         code_replica,
         correlator_sample_offsets,
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         carrier_phase,
         sample_range,
         tile_re,
@@ -314,8 +314,8 @@ function _update_tracked_sat_correlator_bank(
     samples,
     num_buffer_samples,
     nco_update_sample_range,
-    sampling_frequency,
-    intermediate_frequency,
+    sampling_freq,
+    interm_freq,
     stop_before_partial::Bool = false,
 )
     # Each sub-step runs to the nearest integration boundary of any signal (or the
@@ -328,7 +328,7 @@ function _update_tracked_sat_correlator_bank(
         num_samples_to_integrate, per_signal_completed = _calc_min_samples_and_completed(
             sat.signals,
             sat.next_sample_index:last(nco_update_sample_range),
-            sampling_frequency,
+            sampling_freq,
             sat.code_doppler,
             sat.code_phase,
             num_buffer_samples,
@@ -336,7 +336,7 @@ function _update_tracked_sat_correlator_bank(
         num_samples_to_integrate == 0 && break
         # A sub-step that completes no signal is the span-clamped trailing partial.
         stop_before_partial && !any(per_signal_completed) && break
-        carrier_frequency = sat.carrier_doppler + intermediate_frequency
+        carrier_freq = sat.carrier_doppler + interm_freq
         new_signals_data = _correlate_signals(
             sat.signals,
             per_signal_completed,
@@ -344,9 +344,9 @@ function _update_tracked_sat_correlator_bank(
             samples,
             sat.code_doppler,
             sat.code_phase,
-            carrier_frequency,
+            carrier_freq,
             sat.carrier_phase,
-            sampling_frequency,
+            sampling_freq,
             range(sat.next_sample_index; length = num_samples_to_integrate),
             sat.prn,
             num_buffer_samples,
@@ -354,8 +354,8 @@ function _update_tracked_sat_correlator_bank(
         sat = _advance_sat(
             sat,
             num_samples_to_integrate,
-            intermediate_frequency,
-            sampling_frequency,
+            interm_freq,
+            sampling_freq,
             new_signals_data,
         )
     end
@@ -368,14 +368,14 @@ end
 @inline function _calc_min_samples_and_completed(
     signals::Tuple,
     sample_range,
-    sampling_frequency,
+    sampling_freq,
     code_doppler,
     code_phase,
     num_buffer_samples,
 )
     per_signal_num_samples_to_boundary = _per_signal_num_samples_to_boundary(
         signals,
-        sampling_frequency,
+        sampling_freq,
         code_doppler,
         code_phase,
         num_buffer_samples,
@@ -391,7 +391,7 @@ end
 @inline _per_signal_num_samples_to_boundary(::Tuple{}, _, _, _, _) = ()
 @inline function _per_signal_num_samples_to_boundary(
     signals::Tuple,
-    sampling_frequency,
+    sampling_freq,
     code_doppler,
     code_phase,
     num_buffer_samples,
@@ -403,13 +403,13 @@ end
         head,
         code_doppler,
         code_phase,
-        sampling_frequency,
+        sampling_freq,
         num_buffer_samples,
     )
     n = calc_num_samples_left_to_integrate(
         get_signal(head),
         p.num_code_periods,
-        sampling_frequency,
+        sampling_freq,
         code_doppler,
         p.signal_code_phase,
     )
@@ -417,7 +417,7 @@ end
         n,
         _per_signal_num_samples_to_boundary(
             Base.tail(signals),
-            sampling_frequency,
+            sampling_freq,
             code_doppler,
             code_phase,
             num_buffer_samples,
@@ -446,16 +446,13 @@ end
     tsig::TrackedSignal,
     code_doppler,
     code_phase,
-    sampling_frequency,
+    sampling_freq,
     num_buffer_samples,
 )
     s = get_signal(tsig)
-    code_frequency = code_doppler + get_chip_rate(s)
-    correlator_sample_offsets = calc_correlator_sample_offsets(
-        tsig.correlator_bank,
-        sampling_frequency,
-        code_frequency,
-    )
+    code_freq = code_doppler + get_chip_rate(s)
+    correlator_sample_offsets =
+        calc_correlator_sample_offsets(tsig.correlator_bank, sampling_freq, code_freq)
     code_replica_size =
         num_buffer_samples + maximum(correlator_sample_offsets) -
         minimum(correlator_sample_offsets)
@@ -466,7 +463,7 @@ end
     )
     signal_code_phase = mod(code_phase, _replica_code_phase_period(tsig))
     (;
-        code_frequency,
+        code_frequency = code_freq,
         correlator_sample_offsets,
         code_replica_size,
         num_code_periods,
@@ -483,9 +480,9 @@ end
     samples,
     code_doppler,
     code_phase,
-    carrier_frequency,
+    carrier_freq,
     carrier_phase,
-    sampling_frequency,
+    sampling_freq,
     sample_range,
     prn,
     num_buffer_samples,
@@ -495,7 +492,7 @@ end
         head,
         code_doppler,
         code_phase,
-        sampling_frequency,
+        sampling_freq,
         num_buffer_samples,
     )
     new_corr = _despread_one_signal!(
@@ -508,8 +505,8 @@ end
         p.signal_code_phase,
         carrier_phase,
         p.code_frequency,
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         sample_range,
         p.code_replica_size,
     )
@@ -526,9 +523,9 @@ end
     samples,
     code_doppler,
     code_phase,
-    carrier_frequency,
+    carrier_freq,
     carrier_phase,
-    sampling_frequency,
+    sampling_freq,
     sample_range,
     prn,
     num_buffer_samples,
@@ -540,7 +537,7 @@ end
             dc,
             code_doppler,
             code_phase,
-            sampling_frequency,
+            sampling_freq,
             sample_range,
             prn,
             num_buffer_samples,
@@ -550,7 +547,7 @@ end
             signals,
             code_doppler,
             code_phase,
-            sampling_frequency,
+            sampling_freq,
             num_buffer_samples,
         )
         # All correlators of a sat share M (enforced by SignalGroup).
@@ -561,8 +558,8 @@ end
                 samples,
                 code_replicas,
                 correlator_sample_offsets_tuple,
-                carrier_frequency,
-                sampling_frequency,
+                carrier_freq,
+                sampling_freq,
                 carrier_phase,
                 sample_range,
                 tile_re,
@@ -580,7 +577,7 @@ end
     dc,
     code_doppler,
     code_phase,
-    sampling_frequency,
+    sampling_freq,
     sample_range,
     prn,
     num_buffer_samples,
@@ -593,7 +590,7 @@ end
             head,
             code_doppler,
             code_phase,
-            sampling_frequency,
+            sampling_freq,
             num_buffer_samples,
         )
         slot = _code_replica_slot(bufs, i)
@@ -606,7 +603,7 @@ end
             view,
             s,
             p.code_frequency,
-            sampling_frequency,
+            sampling_freq,
             p.signal_code_phase,
             sample_range,
             p.correlator_sample_offsets,
@@ -620,16 +617,10 @@ end
     signals::Tuple,
     code_doppler,
     code_phase,
-    sampling_frequency,
+    sampling_freq,
     num_buffer_samples,
 ) = map(signals) do head
-    _signal_replica_params(
-        head,
-        code_doppler,
-        code_phase,
-        sampling_frequency,
-        num_buffer_samples,
-    ).correlator_sample_offsets
+    _signal_replica_params(head, code_doppler, code_phase, sampling_freq, num_buffer_samples).correlator_sample_offsets
 end
 
 """
@@ -990,27 +981,23 @@ end
 end
 
 # The NCO update span's samples on the per-band time grid; `nothing` is the whole buffer.
-@inline _nco_update_sample_range(
-    ::Nothing,
-    nco_update_index,
-    sampling_frequency,
-    num_samples,
-) = 1:num_samples
+@inline _nco_update_sample_range(::Nothing, nco_update_index, sampling_freq, num_samples) =
+    1:num_samples
 @inline _nco_update_sample_range(
     nco_update_interval,
     nco_update_index,
-    sampling_frequency,
+    sampling_freq,
     num_samples,
 ) =
     (_nco_update_end_index(
         nco_update_interval,
         nco_update_index-1,
-        sampling_frequency,
+        sampling_freq,
         num_samples,
     )+1):_nco_update_end_index(
         nco_update_interval,
         nco_update_index,
-        sampling_frequency,
+        sampling_freq,
         num_samples,
     )
 
@@ -1019,11 +1006,10 @@ end
 @inline function _nco_update_end_index(
     nco_update_interval,
     nco_update_index,
-    sampling_frequency,
+    sampling_freq,
     num_samples,
 )
-    grid =
-        uconvert(NoUnits, (nco_update_index + 1) * nco_update_interval * sampling_frequency)
+    grid = uconvert(NoUnits, (nco_update_index + 1) * nco_update_interval * sampling_freq)
     min(round(Int, grid), num_samples)
 end
 
@@ -1140,19 +1126,19 @@ function downconvert_and_correlate!(
     code_replica,
     code_phase,
     carrier_phase,
-    code_frequency,
-    carrier_frequency,
-    sampling_frequency,
+    code_freq,
+    carrier_freq,
+    sampling_freq,
     sample_range,
     prn,
 ) where {M}
     correlator_sample_offsets =
-        calc_correlator_sample_offsets(correlator_bank, sampling_frequency, code_frequency)
+        calc_correlator_sample_offsets(correlator_bank, sampling_freq, code_freq)
     gen_code_replica!(
         code_replica,
         signal,
-        code_frequency,
-        sampling_frequency,
+        code_freq,
+        sampling_freq,
         code_phase,
         sample_range,
         correlator_sample_offsets,
@@ -1163,8 +1149,8 @@ function downconvert_and_correlate!(
         samples,
         code_replica,
         correlator_sample_offsets,
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         carrier_phase,
         sample_range,
     )

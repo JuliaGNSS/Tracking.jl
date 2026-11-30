@@ -176,8 +176,7 @@ $(SIGNATURES)
 
 The number of primary code periods the latest integration spanned.
 """
-get_last_num_code_periods(t::TrackedSignal) =
-    t.post_correlation_state.last_num_code_periods
+get_last_num_code_periods(t::TrackedSignal) = t.post_correlation_state.last_num_code_periods
 
 """
 $(SIGNATURES)

@@ -1,5 +1,5 @@
 """
-    BandSamples(samples, sampling_frequency; intermediate_frequency = 0Hz)
+    BandSamples(samples, sampling_freq; intermediate_frequency = 0Hz)
 
 One band's digitized samples with the `sampling_frequency` and
 `intermediate_frequency` they were captured at: complex baseband at the default
@@ -32,11 +32,11 @@ struct BandSamples{S<:AbstractVecOrMat,F}
 
     function BandSamples{S,F}(
         samples::S,
-        sampling_frequency::F,
-        intermediate_frequency::F,
+        sampling_freq::F,
+        interm_freq::F,
     ) where {S<:AbstractVecOrMat,F}
         _assert_dense_layout(samples)
-        new{S,F}(samples, sampling_frequency, intermediate_frequency)
+        new{S,F}(samples, sampling_freq, interm_freq)
     end
 end
 
@@ -66,14 +66,13 @@ end
 # Both frequencies promoted to one type `F`.
 function BandSamples(
     samples::AbstractVecOrMat,
-    sampling_frequency;
-    intermediate_frequency = zero(sampling_frequency),
+    sampling_freq;
+    intermediate_frequency = zero(sampling_freq),
 )
-    sampling_frequency, intermediate_frequency =
-        promote(sampling_frequency, intermediate_frequency)
-    BandSamples{typeof(samples),typeof(sampling_frequency)}(
+    sampling_freq, intermediate_frequency = promote(sampling_freq, intermediate_frequency)
+    BandSamples{typeof(samples),typeof(sampling_freq)}(
         samples,
-        sampling_frequency,
+        sampling_freq,
         intermediate_frequency,
     )
 end

@@ -5,18 +5,18 @@
 function _advance_sat(
     sat::TrackedSat,
     num_integrated_samples::Int,
-    intermediate_frequency,
-    sampling_frequency,
+    interm_freq,
+    sampling_freq,
     new_signals_data::Tuple,
 )
     # All signals of a sat share one band, so one chip rate: drive it from signals[1].
     driver = get_signal(first(sat.signals))
-    carrier_frequency = sat.carrier_doppler + intermediate_frequency
-    code_frequency = sat.code_doppler + get_chip_rate(driver)
+    carrier_freq = sat.carrier_doppler + interm_freq
+    code_freq = sat.code_doppler + get_chip_rate(driver)
     carrier_phase = update_carrier_phase(
         num_integrated_samples,
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         sat.carrier_phase,
     )
     # Wraps at the primary code before sync and at the bit / secondary-code
@@ -24,7 +24,7 @@ function _advance_sat(
     # PositionVelocityTime.jl know the code period; see `current_code_phase_period`.
     code_phase_period = current_code_phase_period(sat.signals)
     code_phase = mod(
-        code_frequency * num_integrated_samples / sampling_frequency + sat.code_phase,
+        code_freq * num_integrated_samples / sampling_freq + sat.code_phase,
         code_phase_period,
     )
     new_next_sample_index = sat.next_sample_index + num_integrated_samples
