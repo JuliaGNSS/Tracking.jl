@@ -1,5 +1,276 @@
 # Changelog
 
+# [12.0.0](https://github.com/JuliaGNSS/Tracking.jl/compare/v11.2.0...v12.0.0) (2026-11-30)
+
+
+* feat!: build on GNSSSignals 5, GNSSDecoder 6, PositionVelocityTime 8, TrackingLoops 7 and Acquisition 4 ([6159f2f](https://github.com/JuliaGNSS/Tracking.jl/commit/6159f2f992cfaf521e3af982bba8c5f38d73ebc7))
+* feat(track)!: configure a group's correlator bank, post-correlation filter and C/N₀ estimator ([90fe262](https://github.com/JuliaGNSS/Tracking.jl/commit/90fe26250472dc140014bba4608a8a120dab38cd))
+* fix!: take and report the carrier phase in cycles ([03e4e45](https://github.com/JuliaGNSS/Tracking.jl/commit/03e4e45993654df51af541ed7cc498e1109e378c))
+* refactor!: call the bit buffer a bit synchronizer, as TrackingLoops 7 does ([21c0907](https://github.com/JuliaGNSS/Tracking.jl/commit/21c0907df26f45793198395e1f2973e8ceb2dcd0))
+* refactor!: call the chunk length the NCO update interval, and the chunk an NCO update span ([bc66bf1](https://github.com/JuliaGNSS/Tracking.jl/commit/bc66bf1102735b4f79dee204701a405a6b9e211a))
+* refactor!: call the code-phase period and the band ids by one name each ([4c04e17](https://github.com/JuliaGNSS/Tracking.jl/commit/4c04e17c655302b64f014dfc7cab239a6c5e4528))
+* refactor!: call the group selector group_key ([1d39345](https://github.com/JuliaGNSS/Tracking.jl/commit/1d393459853e6c5bffa52c1ab33828c698d258de))
+* refactor!: call the per-band sample origin a sample index offset ([bfb429d](https://github.com/JuliaGNSS/Tracking.jl/commit/bfb429de077de4cf7efcf887448fceaff01e657b))
+* refactor!: compute the carrier phase correction as calc_carrier_phase_correction ([1fa6ffa](https://github.com/JuliaGNSS/Tracking.jl/commit/1fa6ffa1656a8b99934a8ce324373b3db10551a7))
+* refactor!: count code periods and integrations as TrackingLoops 7 does ([3555d5c](https://github.com/JuliaGNSS/Tracking.jl/commit/3555d5c2259946ff522a6bdb483cea8ba238f053))
+* refactor!: drop the BandMeasurement accessors ([517a285](https://github.com/JuliaGNSS/Tracking.jl/commit/517a285fd45903d7efc6a3234ec84d8742ed9b7b))
+* refactor!: drop what Tracking never varies or calls ([32d81ca](https://github.com/JuliaGNSS/Tracking.jl/commit/32d81cafdb19ac3468d6a61fbd5fa6e7d5656a56))
+* refactor!: export only the names a caller writes ([70d12e5](https://github.com/JuliaGNSS/Tracking.jl/commit/70d12e5412a03e53ed211aedc645c014e8e65411))
+* refactor!: get a TrackedSat as a tracked sat ([70a20e1](https://github.com/JuliaGNSS/Tracking.jl/commit/70a20e1dd039f1c6caa01173abba2166323939f5))
+* refactor!: hand a band's samples to track as BandSamples ([67df065](https://github.com/JuliaGNSS/Tracking.jl/commit/67df065c579947f7aec1afe0df24d469b569d219))
+* refactor!: name the tracking loop and its loop state as TrackingLoops 7 does ([2a0ef36](https://github.com/JuliaGNSS/Tracking.jl/commit/2a0ef36c01fc6da84e0b1a6f3424a2535beef407))
+* refactor!: pass sample positions as indices and spans as ranges ([9fcb41f](https://github.com/JuliaGNSS/Tracking.jl/commit/9fcb41fbbed97971d3ba7047a5e645b9f433d520))
+* refactor!: read the latest integration as TrackingLoops 7 does ([45f9157](https://github.com/JuliaGNSS/Tracking.jl/commit/45f91576942c39d60f021f3ee2327156c080c48e))
+* refactor!: seed a tracking loop only through TrackingLoops' init_loop_state ([4fb5da5](https://github.com/JuliaGNSS/Tracking.jl/commit/4fb5da5c35ba584ff81088e40a0286dbee98edee))
+* refactor(dc)!: call the Int16 peak amplitude, the two-bit threshold and the strip-mine block length by name ([ba0a9aa](https://github.com/JuliaGNSS/Tracking.jl/commit/ba0a9aa42017f84a65ba3af730b7b17951c26627)), closes [#168](https://github.com/JuliaGNSS/Tracking.jl/issues/168)
+* refactor(dc)!: run any backend multi-threaded with threaded = true ([8ceb058](https://github.com/JuliaGNSS/Tracking.jl/commit/8ceb0580bf8a84f8868082da9c493fa4191594fc))
+* refactor(track)!: build a TrackState from its tracked satellites alone ([e05a2a4](https://github.com/JuliaGNSS/Tracking.jl/commit/e05a2a49519406bbc547fd80957c30d1d29ab652))
+* refactor(track)!: rename reset_loop_filters! to reinit_loop_states! ([509e17b](https://github.com/JuliaGNSS/Tracking.jl/commit/509e17bfb5988a3625ffc89da71fb09d7c594dc4))
+
+
+### Bug Fixes
+
+* **sat:** shorten the integration-length error so a trimmed executable compiles ([c790977](https://github.com/JuliaGNSS/Tracking.jl/commit/c7909770d6d6055111d229fa298704a7989c7c48))
+
+
+### Features
+
+* **sat:** read a satellite's carrier-loop stage, phase lock and loop bandwidths ([338d968](https://github.com/JuliaGNSS/Tracking.jl/commit/338d96869f69ff6152dc8e27c7e7509751d6f665))
+* **sat:** read a signal's bit polarity and code periods into the bit ([cb84f5c](https://github.com/JuliaGNSS/Tracking.jl/commit/cb84f5cb358463b39f29df7703cc5fbeedc2552f))
+* **track:** re-export the navigation readers ([24362fb](https://github.com/JuliaGNSS/Tracking.jl/commit/24362fb8bf98db7796c8c13d4c56f9fb1371dbfd))
+* **track:** read a TrackState's tracking loop and its vector-loop members ([d2466d1](https://github.com/JuliaGNSS/Tracking.jl/commit/d2466d1db2ca519f653d54293b04ede1f75856e6))
+
+
+### BREAKING CHANGES
+
+* SignalGroup has a fifth field and type parameter,
+`signal_templates`, a tuple of one TrackedSignal per signal; code that
+constructs a SignalGroup positionally passes it too, or uses
+`SignalGroup(signals; ...)`, and code that names its type parameters adds
+one. On a TrackState built from TrackedSats (`TrackState(sats)`),
+`add_satellite!` with acquisition values now builds the satellite from the
+first satellite's correlator bank, post-correlation filter, C/N₀ estimator
+and preferred integration length instead of the signals' defaults. A custom
+C/N₀ estimator needs a `Base.copy` method, which the TrackedSat, SignalGroup
+and TrackState constructors and add_satellite! call (one without buffers
+returns itself); one that add_satellite! builds satellites from also needs a
+`TrackingLoops.reset_cn0_estimator!` method.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `TrackState(signal, tracked_sats; kwargs...)` is
+`TrackState(tracked_sats; kwargs...)`: drop the signal argument. The keywords
+(`tracking_loop`, `noise_estimators`, `sample_index_offsets`) are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `TrackingLoops.init_loop_state(tracking_loop,
+sat::TrackedSat)` is removed. A custom tracking loop defines
+`TrackingLoops.init_loop_state(tracking_loop, driver_signal,
+carrier_doppler, code_doppler)` instead, where `driver_signal` is the
+satellite's first signal and the Dopplers are its handoff Dopplers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `CPUThreadedDownconvertAndCorrelator`,
+`Int16ThreadedDownconvertAndCorrelator`,
+`OneBitThreadedDownconvertAndCorrelator` and
+`TwoBitThreadedDownconvertAndCorrelator` are removed. Construct the
+single-threaded type with `threaded = true` instead, e.g.
+`CPUDownconvertAndCorrelator(; threaded = true)` or
+`Int16DownconvertAndCorrelator(; max_sample_amplitude, threaded = true)`. The backends'
+type parameters change accordingly: each now has a parameter for its
+scratch, the last one for `Int16DownconvertAndCorrelator`.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `Int16(Threaded)DownconvertAndCorrelator(max_meas)` is
+`Int16(Threaded)DownconvertAndCorrelator(; max_sample_amplitude)`. The
+`threshold` keyword and field of `TwoBit(Threaded)DownconvertAndCorrelator`
+is `magnitude_threshold`. The `blk` keyword and field of
+`Int16(Threaded)DownconvertAndCorrelator`,
+`OneBit(Threaded)DownconvertAndCorrelator` and
+`TwoBit(Threaded)DownconvertAndCorrelator` is `block_length`. The `steps`
+keyword of `Int16(Threaded)DownconvertAndCorrelator` is removed: drop it,
+as the table always has the default 64 steps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* AbstractDownconvertAndCorrelator,
+update_tracking_loop_on_new_sats, current_code_phase_period, TrackedSatDicts
+and SignalGroups are no longer exported. They are unchanged and documented;
+write Tracking.name, or import them by name.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `BandMeasurement` is `BandSamples`, and the alias
+`BandMeasurements` is `Tracking.SamplesByBand`, which is not exported.
+`BandMeasurement(samples, fs, intermediate_frequency)` is
+`BandSamples(samples, fs; intermediate_frequency)`, and
+`BandMeasurement(samples; sampling_frequency, intermediate_frequency)` is
+`BandSamples(samples, sampling_frequency; intermediate_frequency)`;
+`BandSamples(samples, fs)` stays at an intermediate frequency of zero.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `get_last_fully_integrated_correlator`,
+`get_last_fully_integrated_filtered_prompt`,
+`get_last_fully_integrated_num_code_blocks` and
+`get_last_fully_integrated_integration_time` are
+`get_last_correlator_bank`, `get_last_filtered_prompt`,
+`get_last_num_code_periods` and `get_last_coherent_integration_time`;
+the coherent integration time is now in seconds (`s`) instead of `1/Hz`,
+the same value, so code that strips the unit with `ustrip(Hz^-1, …)` reads
+it with `ustrip(s, …)`. The TrackedSignal field and keyword
+`last_fully_integrated_correlator` is `last_correlator_bank`.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `get_sat_state` is `get_tracked_sat` and `get_sat_states`
+is `get_tracked_sats`, with the same arguments. `Tracking.SatelliteDicts` is
+`Tracking.TrackedSatDicts`. `src/sat_state.jl` is `src/tracked_sat.jl`.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `get_integrated_samples` is `get_num_integrated_samples`
+and the TrackedSignal field `integrated_samples` `num_integrated_samples`.
+`get_preferred_num_code_blocks_to_integrate` and
+`set_preferred_num_code_blocks_to_integrate!` are
+`get_preferred_num_code_periods_to_integrate` and
+`set_preferred_num_code_periods_to_integrate!`, and the
+`preferred_num_code_blocks_to_integrate` keyword and field is
+`preferred_num_code_periods_to_integrate`. The `num_prompts_for_cn0_estimation`
+keyword of TrackedSignal and TrackedSat is removed: it only set the span of
+the default C/N₀ estimator, now TrackingLoops' default_cn0_estimator(signal).
+Pass the estimator instead:
+`cn0_estimator = NoiseReferencedCN0Estimator(; num_averaged_integrations = n)`.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `get_carrier_phase_correction(track_state, group, prn,
+sampling_frequency)` is `calc_carrier_phase_correction(track_state, group,
+prn)`, and on a single-group TrackState
+`get_carrier_phase_correction(track_state, prn, sampling_frequency)` is
+`calc_carrier_phase_correction(track_state, prn)`: drop the sampling
+frequency. A call that still passes it reads its PRN as the group and its
+sampling frequency as the PRN, and fails.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* the TrackState keyword and field `sample_offsets` is
+`sample_index_offsets`.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `get_bit_buffer` is no longer exported. Read the bits and
+the sync state with `get_soft_bits`, `get_num_bits` and
+`is_bit_or_secondary_code_synced`, or call `Tracking.get_bit_synchronizer`,
+as it is now named.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* `reset_loop_filters!` is renamed to `reinit_loop_states!`,
+with the same methods and behaviour: `reinit_loop_states!(track_state)`,
+`reinit_loop_states!(track_state, group_key, prn)` and, for a single group,
+`reinit_loop_states!(track_state, prn)`. Rename the calls.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* the `doppler_estimator` keyword of TrackState and
+TrackedSat and the TrackState field are `tracking_loop`. SignalGroup takes no
+Doppler estimator any more: its keyword only shaped the group's satellite
+type, which the TrackState fits to its own tracking loop, so set the
+tracking loop on the TrackState. The `doppler_estimator_state` keyword and
+TrackedSat field are `loop_state`, and `get_doppler_estimator_state` is
+`get_loop_state`. The TrackedSignal
+field `loop_state` is `post_correlation_state`.
+`Tracking.update_estimator_on_handoff` is
+`Tracking.update_tracking_loop_on_new_sats` and
+`Tracking.estimate_dopplers_and_filter_prompt(!)` is
+`Tracking.step_tracking_loops(!)`.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* get_samples, get_sampling_frequency and
+get_intermediate_frequency are removed; read the BandMeasurement's
+samples, sampling_frequency and intermediate_frequency fields instead.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* renamed, without deprecated aliases:
+- get_signal_start_sample → get_next_sample_index, and the TrackedSat
+  field and the keyword of the copy-with-changes constructor
+  TrackedSat(sat; …) signal_start_sample → next_sample_index; the values
+  are unchanged.
+- The single-satellite Tracking.downconvert_and_correlate!(signal,
+  samples, correlator_bank, code_replica, code_phase, carrier_phase,
+  code_frequency, carrier_frequency, sampling_frequency, sample_range,
+  prn) takes the span as one range where it took a start sample and a
+  count: pass `start:(start + count - 1)`.
+- A custom AbstractDownconvertAndCorrelator's hooks do the same:
+  `_despread_one_signal!` and `_correlate_signals` take `sample_range`
+  in place of the start sample and the sample count.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* the `doppler_update_interval` keyword of `track` and
+`track!` is `nco_update_interval`, with the same meaning and default.
+The `chunk_duration` and `chunk_index` keywords of
+`downconvert_and_correlate(!)` are `nco_update_interval` and
+`nco_update_index`. The manual's "Chunked Doppler updates" section is
+"NCO updates".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* the carrier phase is in cycles everywhere, and the change
+is silent: nothing stops compiling, but values differ by a factor of 2π.
+The `carrier_phase` keyword of the TrackedSat signal constructors and of
+add_satellite!/add_satellite now takes cycles: divide radians by 2π.
+get_carrier_phase now returns cycles (wrapped to [-0.5, 0.5) by tracking),
+and get_carrier_phase_correction returns cycles: multiply by 2π where
+radians are needed, and drop a `/ 2π` that turned them into cycles, e.g.
+when building RINEX `L`. PositionVelocityTime.SignalObservation built from a
+TrackedSat now carries cycles.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* the `group` keyword of add_satellite!, add_satellite,
+remove_satellite! and remove_satellite, including their
+AcquisitionResults methods, is now `group_key`: write
+`add_satellite!(track_state; prn, group_key = :gps, …)` for
+`group = :gps`. Positional group arguments are unaffected.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* Tracking.current_code_wrap is
+Tracking.current_code_phase_period, and band_keys is get_band_ids.
+Tracking.max_code_length is removed; take current_code_phase_period of
+synced signals for the post-sync period.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* Tracking requires GNSSSignals 5, GNSSDecoder 6,
+PositionVelocityTime 8, TrackingLoops 7 and Acquisition 4; see their release
+notes for their own changes. The default Doppler estimator is TrackingLoops'
+ScalarTrackingLoop(), the FLL-assisted PLL/DLL that
+ConventionalAssistedPLLAndDLL was. A TrackedSat or signal group that gives
+one signal id twice (GPS L1 C/A twice, say) throws an ArgumentError: track
+each signal once per satellite. `has_bit_or_secondary_code_been_found` is
+`is_bit_or_secondary_code_synced`. A custom estimator implements
+TrackingLoops' `init_loop_state`, `reinit_loop_state` and
+`step_loop!(estimator, state, post_correlation_state, nco_history,
+application_sample_index)`, where it implemented `init_estimator_state`,
+`reset_estimator_state` and `step_loop`. The TrackedSignal field `signal` is
+gone: read it with `get_signal`. The last integration's time
+(`get_last_fully_integrated_integration_time`) is its samples over the
+sampling frequency, `NaN` before the first, and the C/N₀ estimate divides by
+it. `PositionVelocityTime.SatelliteState(decoder, signal, sat_state)` is
+`PositionVelocityTime.SignalObservation(decoder, signal, sat_state)`, and
+`PositionVelocityTime.signal_groups(track_state, decoders)` and
+`PositionVelocityTime.SignalGroup(group, decoders; signal)` are
+`get_signal_observations(track_state, decoders)` and
+`get_signal_observations(group, decoders; signal)`; the observation no
+longer carries the satellite's carrier phase. `get_correlator` is
+`get_correlator_bank`, `get_correlator_outputs` and
+`append_correlator_output!` are `get_correlator_bank_outputs` and
+`append_correlator_bank_output!`, and the re-exported `get_accumulators` is
+`get_correlator_outputs`; the TrackedSignal fields `correlator` and
+`correlator_outputs` are `correlator_bank` and `correlator_bank_outputs`,
+and the `correlator` keyword of TrackedSignal and TrackedSat is
+`correlator_bank`. TrackingLoops' `EarlyPromptLateCorrelator`,
+`CorrelatorOutput` and `CorrelatorNoiseEstimator` are
+`EarlyPromptLateCorrelatorBank`, `CorrelatorBankOutput` and
+`CorrelatorNoiseDensityEstimator`; a post-correlation filter's `update`
+returns the filter instead of updating it. Tracking.get_code_type is gone;
+write GNSSSignals.get_code_type.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* calc_signal_samples_to_integrate is removed, with no
+public replacement. It sized one signal's integration against the end of
+the samples, which track and downconvert_and_correlate! do internally over
+all of a satellite's signals; drop the call.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 # [11.2.0](https://github.com/JuliaGNSS/Tracking.jl/compare/v11.1.0...v11.2.0) (2026-10-22)
 
 
