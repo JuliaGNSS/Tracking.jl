@@ -354,9 +354,9 @@ OneBitDownconvertAndCorrelator(;
     correlator_sample_offsets::SVector{NC},
     code_phase,
     carrier_phase,
-    code_frequency,
-    carrier_frequency,
-    sampling_frequency,
+    code_freq,
+    carrier_freq,
+    sampling_freq,
     sample_range::AbstractUnitRange{<:Integer},
     use_band_cache::Bool = true,
 ) where {M,NC}
@@ -442,11 +442,11 @@ OneBitDownconvertAndCorrelator(;
         span = maximum(correlator_sample_offsets) - min_shift
         $init
 
-        sampling_freq = Float64(upreferred(sampling_frequency / Hz))
-        carrier_freq = Float64(upreferred(carrier_frequency / Hz))
-        cps_car = carrier_freq / sampling_freq
+        sampling_freq_hz = Float64(upreferred(sampling_freq / Hz))
+        carrier_freq_hz = Float64(upreferred(carrier_freq / Hz))
+        cps_car = carrier_freq_hz / sampling_freq_hz
         carphase = Float64(carrier_phase)
-        cps_code = Float64(upreferred(code_frequency / Hz)) / sampling_freq
+        cps_code = Float64(upreferred(code_freq / Hz)) / sampling_freq_hz
         code_phase0 = Float64(code_phase)
         num_rows = size(samples, 1)
         p_sig = Ptr{Int16}(pointer(samples))
@@ -488,8 +488,8 @@ OneBitDownconvertAndCorrelator(;
                 view(extb, 1:(len+span)),
                 signal,
                 prn,
-                sampling_frequency,
-                code_frequency,
+                sampling_freq,
+                code_freq,
                 code_phase0 + cps_code * block_offset,
                 min_shift,
             )
@@ -595,9 +595,9 @@ function _onebit_hybrid_blocked!(
     correlator_sample_offsets::AbstractVector,
     code_phase,
     carrier_phase,
-    code_frequency,
-    carrier_frequency,
-    sampling_frequency,
+    code_freq,
+    carrier_freq,
+    sampling_freq,
     sample_range::AbstractUnitRange{<:Integer},
     use_band_cache::Bool = true,
 ) where {M}
@@ -622,11 +622,11 @@ function _onebit_hybrid_blocked!(
     span = Int(maximum(correlator_sample_offsets)) - min_shift
     offs = [Int(correlator_sample_offsets[k]) - min_shift for k = 1:NC]
 
-    sampling_freq = Float64(upreferred(sampling_frequency / Hz))
-    carrier_freq = Float64(upreferred(carrier_frequency / Hz))
-    cps_car = carrier_freq / sampling_freq
+    sampling_freq_hz = Float64(upreferred(sampling_freq / Hz))
+    carrier_freq_hz = Float64(upreferred(carrier_freq / Hz))
+    cps_car = carrier_freq_hz / sampling_freq_hz
     carphase = Float64(carrier_phase)
-    cps_code = Float64(upreferred(code_frequency / Hz)) / sampling_freq
+    cps_code = Float64(upreferred(code_freq / Hz)) / sampling_freq_hz
     code_phase0 = Float64(code_phase)
     num_rows = size(samples, 1)
     p_sig = Ptr{Int16}(pointer(samples))
@@ -671,8 +671,8 @@ function _onebit_hybrid_blocked!(
             view(extb, 1:(len+span)),
             signal,
             prn,
-            sampling_frequency,
-            code_frequency,
+            sampling_freq,
+            code_freq,
             code_phase0 + cps_code * block_offset,
             min_shift,
         )
@@ -788,8 +788,8 @@ end
     code_phases::Tuple,
     code_freqs::Tuple,
     carrier_phase,
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     sample_range::AbstractUnitRange{<:Integer},
 ) where {M}
     N = length(all_shifts.parameters)
@@ -814,7 +814,7 @@ end
             setup.args,
             :(
                 $(Symbol("cpsc_$i")) =
-                    Float64(upreferred(code_freqs[$i] / Hz)) / sampling_freq
+                    Float64(upreferred(code_freqs[$i] / Hz)) / sampling_freq_hz
             ),
         )
         push!(setup.args, :($(Symbol("cph0_$i")) = Float64(code_phases[$i])))
@@ -913,7 +913,7 @@ end
                 view(extb, 1:(len+$(Symbol("span_$i")))),
                 gnss_signals[$i],
                 prn,
-                sampling_frequency,
+                sampling_freq,
                 code_freqs[$i],
                 $(Symbol("cph0_$i")) + $(Symbol("cpsc_$i")) * block_offset,
                 $(Symbol("mins_$i")),
@@ -1011,9 +1011,9 @@ end
         num_samples = length(sample_range)
         $gates
         N_samp = Int(num_samples)
-        sampling_freq = Float64(upreferred(sampling_frequency / Hz))
-        carrier_freq = Float64(upreferred(carrier_frequency / Hz))
-        cps_car = carrier_freq / sampling_freq
+        sampling_freq_hz = Float64(upreferred(sampling_freq / Hz))
+        carrier_freq_hz = Float64(upreferred(carrier_freq / Hz))
+        cps_car = carrier_freq_hz / sampling_freq_hz
         carphase = Float64(carrier_phase)
         num_rows = size(samples, 1)
         p_sig = Ptr{Int16}(pointer(samples))
@@ -1092,9 +1092,9 @@ end
     correlator_sample_offsets,
     code_phase,
     carrier_phase,
-    code_frequency,
-    carrier_frequency,
-    sampling_frequency,
+    code_freq,
+    carrier_freq,
+    sampling_freq,
     sample_range,
     ::Any,
     use_band_cache::Bool = true,
@@ -1109,9 +1109,9 @@ end
         correlator_sample_offsets,
         code_phase,
         carrier_phase,
-        code_frequency,
-        carrier_frequency,
-        sampling_frequency,
+        code_freq,
+        carrier_freq,
+        sampling_freq,
         sample_range,
         use_band_cache,
     ),
@@ -1127,9 +1127,9 @@ end
     samples,
     code_doppler,
     code_phase,
-    carrier_frequency,
+    carrier_freq,
     carrier_phase,
-    sampling_frequency,
+    sampling_freq,
     sample_range,
     prn,
     num_buffer_samples,
@@ -1139,7 +1139,7 @@ end
             head,
             code_doppler,
             code_phase,
-            sampling_frequency,
+            sampling_freq,
             num_buffer_samples,
         )
     end
@@ -1158,8 +1158,8 @@ end
         code_phases,
         code_freqs,
         carrier_phase,
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         sample_range,
     )
     new_corrs = map(correlator_banks, new_accs) do c, a

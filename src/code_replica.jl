@@ -8,8 +8,8 @@ by the early and late `correlator_sample_offsets`, with the first prompt sample 
 function gen_code_replica!(
     code_replica,
     signal::AbstractGNSSSignal,
-    code_frequency,
-    sampling_frequency,
+    code_freq,
+    sampling_freq,
     start_code_phase::AbstractFloat,
     sample_range::AbstractUnitRange{<:Integer},
     correlator_sample_offsets::AbstractVector,
@@ -24,8 +24,8 @@ function gen_code_replica!(
         view(code_replica, start_index:(start_index+total_samples-1)),
         signal,
         prn,
-        sampling_frequency,
-        code_frequency,
+        sampling_freq,
+        code_freq,
         start_code_phase,
         latest_sample_offset,
     )

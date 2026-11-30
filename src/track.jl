@@ -12,7 +12,7 @@ The first argument is one of:
 | [`BandSamples`](@ref)                          | One band's samples with their sample rate. Single-band TrackState.                         |
 | [`SamplesByBand`](@ref Tracking.SamplesByBand) | Multi-band: a NamedTuple of one `BandSamples` per band id (see `GNSSSignals.get_band_id`). |
 
-The bare buffer takes `sampling_frequency` as the next positional argument and
+The bare buffer takes `sampling_freq` as the next positional argument and
 an `intermediate_frequency` keyword (default `0`). Every form runs the same
 loop over its NCO update spans: downconvert and correlate all groups, then step the
 tracking loops.
@@ -66,11 +66,11 @@ end
 function track(
     samples::AbstractVecOrMat,
     track_state::TrackState,
-    sampling_frequency;
-    intermediate_frequency = zero(sampling_frequency),
+    sampling_freq;
+    intermediate_frequency = zero(sampling_freq),
     kwargs...,
 )
-    band_samples = BandSamples(samples, sampling_frequency; intermediate_frequency)
+    band_samples = BandSamples(samples, sampling_freq; intermediate_frequency)
     track(_as_samples_by_band(band_samples, track_state), track_state; kwargs...)
 end
 
@@ -100,7 +100,7 @@ dc = CPUDownconvertAndCorrelator(; threaded = true)   # hoist!
 
 while got_chunk(rx)
     chunk = read_chunk!(rx)
-    track!(chunk, track_state, sampling_frequency; downconvert_and_correlator = dc)
+    track!(chunk, track_state, sampling_freq; downconvert_and_correlator = dc)
 end
 ```
 
@@ -189,11 +189,11 @@ end
 function track!(
     samples::AbstractVecOrMat,
     track_state::TrackState,
-    sampling_frequency;
-    intermediate_frequency = zero(sampling_frequency),
+    sampling_freq;
+    intermediate_frequency = zero(sampling_freq),
     kwargs...,
 )
-    band_samples = BandSamples(samples, sampling_frequency; intermediate_frequency)
+    band_samples = BandSamples(samples, sampling_freq; intermediate_frequency)
     track!(_as_samples_by_band(band_samples, track_state), track_state; kwargs...)
 end
 
@@ -371,9 +371,10 @@ end
     first_band_samples = first(samples_by_band)
     ref_num_samples = get_num_samples(first_band_samples)
     for band_samples in Base.tail(samples_by_band)
-        ref_fs, fs =
+        ref_sampling_freq, sampling_freq =
             promote(first_band_samples.sampling_frequency, band_samples.sampling_frequency)
-        get_num_samples(band_samples) * ref_fs == ref_num_samples * fs && continue
+        get_num_samples(band_samples) * ref_sampling_freq ==
+        ref_num_samples * sampling_freq && continue
         throw(
             ArgumentError(
                 string(

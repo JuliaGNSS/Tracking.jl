@@ -31,43 +31,38 @@ const _PRECOMPILE_SIGNALS = (
 # BPSK codes four. Float64, like the `5e6Hz` a receiver passes: the kernels
 # specialise on the frequency's element type.
 function _precompile_sampling_frequency(signal)
-    code_frequency = get_chip_rate(signal)
-    code_frequency <= 1.1e6Hz ? 24.0 * code_frequency : 4.0 * code_frequency
+    code_freq = get_chip_rate(signal)
+    code_freq <= 1.1e6Hz ? 24.0 * code_freq : 4.0 * code_freq
 end
 
 # One code period of a clean replica with a small carrier Doppler for the loops
 # to pull on.
 function _precompile_samples(signal)
-    sampling_frequency = _precompile_sampling_frequency(signal)
+    sampling_freq = _precompile_sampling_frequency(signal)
     num_samples =
-        round(Int, get_code_length(signal) * sampling_frequency / get_chip_rate(signal))
+        round(Int, get_code_length(signal) * sampling_freq / get_chip_rate(signal))
     carrier_doppler = 200.0Hz
-    code_frequency =
+    code_freq =
         carrier_doppler * get_chip_rate_to_center_frequency_ratio(signal) +
         get_chip_rate(signal)
     indices = 0:(num_samples-1)
     samples_f32 = ComplexF32.(
-        cis.(2π .* 200.0 .* indices ./ ustrip(Hz, sampling_frequency)) .*
-        gen_code(num_samples, signal, 1, sampling_frequency, code_frequency, 0.0),
+        cis.(2π .* 200.0 .* indices ./ ustrip(Hz, sampling_freq)) .*
+        gen_code(num_samples, signal, 1, sampling_freq, code_freq, 0.0),
     )
-    samples_f32, Complex{Int16}.(round.(samples_f32 .* 512)), sampling_frequency
+    samples_f32, Complex{Int16}.(round.(samples_f32 .* 512)), sampling_freq
 end
 
 # A function, so every call is statically dispatched on the signal type; methods
 # compiled through dynamic dispatch were not all cached.
-function _precompile_track(signal, samples_f32, samples_i16, sampling_frequency, backend16)
+function _precompile_track(signal, samples_f32, samples_i16, sampling_freq, backend16)
     state = TrackState([TrackedSat(signal, 1, 0.0, 180.0Hz)])
     for _ = 1:3
-        track!(samples_f32, state, sampling_frequency)
+        track!(samples_f32, state, sampling_freq)
     end
     state16 = TrackState([TrackedSat(signal, 1, 0.0, 180.0Hz)])
     for _ = 1:3
-        track!(
-            samples_i16,
-            state16,
-            sampling_frequency;
-            downconvert_and_correlator = backend16,
-        )
+        track!(samples_i16, state16, sampling_freq; downconvert_and_correlator = backend16)
     end
     estimate_cn0(state, 1)
     get_soft_bits(state, 1)
@@ -85,14 +80,8 @@ end
         map(
             _PRECOMPILE_SIGNALS,
             samples,
-        ) do signal, (samples_f32, samples_i16, sampling_frequency)
-            _precompile_track(
-                signal,
-                samples_f32,
-                samples_i16,
-                sampling_frequency,
-                backend16,
-            )
+        ) do signal, (samples_f32, samples_i16, sampling_freq)
+            _precompile_track(signal, samples_f32, samples_i16, sampling_freq, backend16)
         end
     end
 end

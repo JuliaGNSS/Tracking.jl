@@ -32,7 +32,7 @@ end
 """
     downconvert_and_correlate_fused!(
         correlator, samples, code_replica, correlator_sample_offsets,
-        carrier_frequency, sampling_frequency, carrier_phase,
+        carrier_freq, sampling_freq, carrier_phase,
         sample_range,
     )
 
@@ -48,8 +48,8 @@ Both antennas (M) and correlators (NC) are fully unrolled at compile time via
     samples::AbstractArray{Complex{ST}},
     code_replica,
     correlator_sample_offsets::SVector{NC},
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     carrier_phase,
     sample_range::AbstractUnitRange{<:Integer},
 ) where {M,ST,NC}
@@ -251,11 +251,11 @@ Both antennas (M) and correlators (NC) are fully unrolled at compile time via
         W = $W
         min_shift = minimum(correlator_sample_offsets)
 
-        carrier_freq = T(upreferred(carrier_frequency / Hz))
-        sampling_freq = T(upreferred(sampling_frequency / Hz))
+        carrier_freq_hz = T(upreferred(carrier_freq / Hz))
+        sampling_freq_hz = T(upreferred(sampling_freq / Hz))
         phase0 = T(carrier_phase)
         two_pi = T(2π)
-        freq_ratio = carrier_freq / sampling_freq
+        freq_ratio = carrier_freq_hz / sampling_freq_hz
 
         num_rows = size(samples, 1)
         p_sig = Ptr{ST}(pointer(samples))
@@ -335,8 +335,8 @@ end
     tile_im,
     samples::AbstractArray{Complex{ST}},
     ::NumAnts{M},
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     carrier_phase,
     sample_range::AbstractUnitRange{<:Integer},
 ) where {ST,M}
@@ -347,10 +347,10 @@ end
         sizeof_ST = sizeof(ST)
         W = $(_simd_width(Float32))
 
-        carrier_freq = T(upreferred(carrier_frequency / Hz))
+        carrier_freq_hz = T(upreferred(carrier_freq / Hz))
         phase0 = T(carrier_phase)
         two_pi = T(2π)
-        freq_ratio = carrier_freq / T(upreferred(sampling_frequency / Hz))
+        freq_ratio = carrier_freq_hz / T(upreferred(sampling_freq / Hz))
 
         num_rows = size(samples, 1)
         p_sig = Ptr{ST}(pointer(samples))
@@ -410,8 +410,8 @@ function downconvert_and_correlate_fused!(
     samples::AbstractArray{Complex{ST}},
     code_replica,
     correlator_sample_offsets::AbstractVector,
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     carrier_phase,
     sample_range::AbstractUnitRange{<:Integer},
     tile_re,
@@ -429,8 +429,8 @@ function downconvert_and_correlate_fused!(
         tile_im,
         samples,
         NumAnts{M}(),
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         carrier_phase,
         sample_range,
     )
@@ -485,8 +485,8 @@ end
     samples::AbstractArray{Complex{ST}},
     code_replicas::Tuple{Any,Vararg{Any,NM1}},
     all_correlator_sample_offsets::Tuple{SVector,Vararg{SVector,NM1}},
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     carrier_phase,
     sample_range::AbstractUnitRange{<:Integer},
     tile_re,
@@ -634,8 +634,8 @@ end
             tile_im,
             samples,
             NumAnts{$M}(),
-            carrier_frequency,
-            sampling_frequency,
+            carrier_freq,
+            sampling_freq,
             carrier_phase,
             sample_range,
         )

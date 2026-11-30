@@ -308,9 +308,9 @@ end
     correlator_sample_offsets::SVector{NC},
     code_phase,
     carrier_phase,
-    code_frequency,
-    carrier_frequency,
-    sampling_frequency,
+    code_freq,
+    carrier_freq,
+    sampling_freq,
     sample_range::AbstractUnitRange{<:Integer},
 ) where {M,NC}
     W = _INT16_W
@@ -460,15 +460,15 @@ end
         csb = bufs.csb
         ccb = bufs.ccb
 
-        carrier_freq = Float64(upreferred(carrier_frequency / Hz))
-        sampling_freq = Float64(upreferred(sampling_frequency / Hz))
-        reng = carrier_engine(dc.table, carrier_freq / sampling_freq)
+        carrier_freq_hz = Float64(upreferred(carrier_freq / Hz))
+        sampling_freq_hz = Float64(upreferred(sampling_freq / Hz))
+        reng = carrier_engine(dc.table, carrier_freq_hz / sampling_freq_hz)
         phase0 = Float64(carrier_phase)
 
         # Code is generated one-shot per block from its analytically advanced phase (a
         # continuing engine would allocate per sat per integration). The block starts at
         # output sample `min_shift`, so correlator k at output n reads `extb[n + shift_k - min_shift]`.
-        cps = Float64(upreferred(code_frequency / Hz)) / sampling_freq
+        cps = Float64(upreferred(code_freq / Hz)) / sampling_freq_hz
         code_phase0 = Float64(code_phase)
 
         $init
@@ -483,8 +483,8 @@ end
                 view(extb, 1:(len+span)),
                 signal,
                 prn,
-                sampling_frequency,
-                code_frequency,
+                sampling_freq,
+                code_freq,
                 code_phase0 + cps * block_offset,
                 min_shift,
             )
@@ -566,9 +566,9 @@ function _int16_hybrid_blocked!(
     correlator_sample_offsets::AbstractVector,
     code_phase,
     carrier_phase,
-    code_frequency,
-    carrier_frequency,
-    sampling_frequency,
+    code_freq,
+    carrier_freq,
+    sampling_freq,
     sample_range::AbstractUnitRange{<:Integer},
 ) where {M}
     start_index = first(sample_range)
@@ -603,12 +603,12 @@ function _int16_hybrid_blocked!(
         tQ[i] = zero(Int64)
     end
 
-    carrier_freq = Float64(upreferred(carrier_frequency / Hz))
-    sampling_freq = Float64(upreferred(sampling_frequency / Hz))
-    reng = carrier_engine(dc.table, carrier_freq / sampling_freq)
+    carrier_freq_hz = Float64(upreferred(carrier_freq / Hz))
+    sampling_freq_hz = Float64(upreferred(sampling_freq / Hz))
+    reng = carrier_engine(dc.table, carrier_freq_hz / sampling_freq_hz)
     phase0 = Float64(carrier_phase)
 
-    cps = Float64(upreferred(code_frequency / Hz)) / sampling_freq
+    cps = Float64(upreferred(code_freq / Hz)) / sampling_freq_hz
     code_phase0 = Float64(code_phase)
 
     p_sig = Ptr{Int16}(pointer(samples))
@@ -620,8 +620,8 @@ function _int16_hybrid_blocked!(
             view(extb, 1:(len+span)),
             signal,
             prn,
-            sampling_frequency,
-            code_frequency,
+            sampling_freq,
+            code_freq,
             code_phase0 + cps * block_offset,
             min_shift,
         )
@@ -747,8 +747,8 @@ end
     code_phases::Tuple,
     code_freqs::Tuple,
     carrier_phase,
-    carrier_frequency,
-    sampling_frequency,
+    carrier_freq,
+    sampling_freq,
     sample_range::AbstractUnitRange{<:Integer},
 ) where {M}
     W = _INT16_W
@@ -772,7 +772,7 @@ end
             setup.args,
             :(
                 $(Symbol("cps_$i")) =
-                    Float64(upreferred(code_freqs[$i] / Hz)) / sampling_freq
+                    Float64(upreferred(code_freqs[$i] / Hz)) / sampling_freq_hz
             ),
         )
         for k = 1:NCs[i]
@@ -798,7 +798,7 @@ end
                 view(extb, 1:(len+$(Symbol("span_$i")))),
                 gnss_signals[$i],
                 prn,
-                sampling_frequency,
+                sampling_freq,
                 code_freqs[$i],
                 block_phase,
                 $(Symbol("mins_$i")),
@@ -905,9 +905,9 @@ end
         num_samples = length(sample_range)
         W = $W
         carrier_amp = Float64(dc.carrier_amplitude)
-        sampling_freq = Float64(upreferred(sampling_frequency / Hz))
-        carrier_freq = Float64(upreferred(carrier_frequency / Hz))
-        reng = carrier_engine(dc.table, carrier_freq / sampling_freq)
+        sampling_freq_hz = Float64(upreferred(sampling_freq / Hz))
+        carrier_freq_hz = Float64(upreferred(carrier_freq / Hz))
+        reng = carrier_engine(dc.table, carrier_freq_hz / sampling_freq_hz)
         phase0 = Float64(carrier_phase)
         num_rows = size(samples, 1)
         $setup
@@ -964,9 +964,9 @@ end
     samples,
     code_doppler,
     code_phase,
-    carrier_frequency,
+    carrier_freq,
     carrier_phase,
-    sampling_frequency,
+    sampling_freq,
     sample_range,
     prn,
     num_buffer_samples,
@@ -976,7 +976,7 @@ end
             head,
             code_doppler,
             code_phase,
-            sampling_frequency,
+            sampling_freq,
             num_buffer_samples,
         )
     end
@@ -995,8 +995,8 @@ end
         code_phases,
         code_freqs,
         carrier_phase,
-        carrier_frequency,
-        sampling_frequency,
+        carrier_freq,
+        sampling_freq,
         sample_range,
     )
     new_corrs = map(correlator_banks, new_accs) do c, a
@@ -1017,9 +1017,9 @@ end
     correlator_sample_offsets,
     code_phase,
     carrier_phase,
-    code_frequency,
-    carrier_frequency,
-    sampling_frequency,
+    code_freq,
+    carrier_freq,
+    sampling_freq,
     sample_range,
     ::Any,
     ::Bool = true,
@@ -1034,9 +1034,9 @@ end
         correlator_sample_offsets,
         code_phase,
         carrier_phase,
-        code_frequency,
-        carrier_frequency,
-        sampling_frequency,
+        code_freq,
+        carrier_freq,
+        sampling_freq,
         sample_range,
     ),
 )

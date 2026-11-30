@@ -26,12 +26,12 @@ function TrackingLoops.despread_noise!(
     context::NoiseUpdateContext,
 )
     signal = context.signal
-    sampling_frequency = band_samples.sampling_frequency
+    sampling_freq = band_samples.sampling_frequency
     correlator_bank = get_noise_correlator_bank(estimator)
     # The reference runs at the nominal chip rate, which every despread shares.
     correlator_sample_offsets = calc_correlator_sample_offsets(
         correlator_bank,
-        sampling_frequency,
+        sampling_freq,
         get_chip_rate(signal),
     )
     # `gen_code_replica!` writes *at* `first(sample_range)` while the kernel reads it
@@ -44,7 +44,7 @@ function TrackingLoops.despread_noise!(
         estimator,
         signal,
         sample_range,
-        sampling_frequency,
+        sampling_freq,
         band_samples.intermediate_frequency,
     )
         probe = despread.probe

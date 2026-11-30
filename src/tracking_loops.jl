@@ -19,7 +19,7 @@
 function _step_sat_tracking_loop(
     sat::TrackedSat,
     tracking_loop::AbstractTrackingLoop,
-    sampling_frequency,
+    sampling_freq,
     noise::Tuple,
     sample_index_offset::Int = 0,
 )
@@ -32,7 +32,7 @@ function _step_sat_tracking_loop(
         tracking_loop,
         sat.loop_state,
         nco_command,
-        sampling_frequency,
+        sampling_freq,
         first(noise),
         sample_index_offset,
     )
@@ -41,7 +41,7 @@ function _step_sat_tracking_loop(
         tracking_loop,
         loop_state,
         nco_command,
-        sampling_frequency,
+        sampling_freq,
         Base.tail(noise),
         sample_index_offset,
     )
@@ -146,7 +146,7 @@ end
 @inline function _process_correlator_bank_output(
     tracked_signal::TrackedSignal,
     output::CorrelatorBankOutput,
-    sampling_frequency,
+    sampling_freq,
     (noise_density, noise_density_status);
     secondary_code_wiped::Bool,
     command_issue_sample_index::Integer,
@@ -160,7 +160,7 @@ end
     state = process_correlator_bank_output!(
         state,
         output,
-        sampling_frequency,
+        sampling_freq,
         noise_density,
         noise_density_status == NOISE_DENSITY_READY;
         secondary_code_wiped,
@@ -204,7 +204,7 @@ end
     tracking_loop::AbstractTrackingLoop,
     loop_state,
     nco_command,
-    sampling_frequency,
+    sampling_freq,
     noise::Tuple,
     sample_index_offset::Int,
 )
@@ -219,7 +219,7 @@ end
         tracked_signal = _process_correlator_bank_output(
             tracked_signal,
             output,
-            sampling_frequency,
+            sampling_freq,
             noise;
             secondary_code_wiped,
             command_issue_sample_index,
@@ -246,7 +246,7 @@ end
     ::AbstractTrackingLoop,
     loop_state,
     nco_command,
-    sampling_frequency,
+    sampling_freq,
     ::Tuple{},
     ::Int,
 ) = (), loop_state
@@ -255,7 +255,7 @@ end
     tracking_loop::AbstractTrackingLoop,
     loop_state,
     nco_command,
-    sampling_frequency,
+    sampling_freq,
     noise::Tuple,
     sample_index_offset::Int,
 )
@@ -264,7 +264,7 @@ end
         tracking_loop,
         loop_state,
         nco_command,
-        sampling_frequency,
+        sampling_freq,
         first(noise),
         sample_index_offset,
     )
@@ -273,7 +273,7 @@ end
         tracking_loop,
         loop_state,
         nco_command,
-        sampling_frequency,
+        sampling_freq,
         Base.tail(noise),
         sample_index_offset,
     )
@@ -294,18 +294,18 @@ its sampling frequency: the entry point for an **external correlator producer**
 """
 function step_tracking_loops(
     track_state::TrackState{<:Any,<:AbstractTrackingLoop},
-    sampling_frequencies::Union{SamplesByBand,NamedTuple,AbstractDict},
+    sampling_freqs::Union{SamplesByBand,NamedTuple,AbstractDict},
 )
     # Detach the slot values (sharing the key set), then run in place.
     new_track_state =
         TrackState(track_state; groups = _copy_groups_slot_vectors(track_state.groups))
-    step_tracking_loops!(new_track_state, sampling_frequencies)
+    step_tracking_loops!(new_track_state, sampling_freqs)
 end
 
 @inline _band_sampling_frequency(band_samples::SamplesByBand, key) =
     band_samples[key].sampling_frequency
-@inline _band_sampling_frequency(fs::NamedTuple, key) = fs[key]
-@inline _band_sampling_frequency(fs::AbstractDict, key) = fs[key]
+@inline _band_sampling_frequency(sampling_freqs::NamedTuple, key) = sampling_freqs[key]
+@inline _band_sampling_frequency(sampling_freqs::AbstractDict, key) = sampling_freqs[key]
 
 # Per-signal noise density and its TrackingLoops `NoiseDensityStatus`, keyed by signal
 # id (see the noise estimator manual page for why per signal). No estimator gives
@@ -333,14 +333,14 @@ end
 @inline function _step_group_tracking_loops!(
     g::SignalGroup,
     tracking_loop::AbstractTrackingLoop,
-    sampling_frequencies::Union{SamplesByBand,NamedTuple,AbstractDict},
+    sampling_freqs::Union{SamplesByBand,NamedTuple,AbstractDict},
     noise_estimators::NamedTuple,
     sample_index_offsets::Dict{Symbol,Int},
 )
     vals = g.satellites.values
     isempty(vals) && return nothing
     band_id = get_band_id(g.band)
-    sampling_frequency = _band_sampling_frequency(sampling_frequencies, band_id)
+    sampling_freq = _band_sampling_frequency(sampling_freqs, band_id)
     sample_index_offset = get(sample_index_offsets, band_id, 0)
     noise = _signal_noise_densities(noise_estimators, eltype(g.satellites))
     _warn_noise_density_missing(eltype(g.satellites), noise)
@@ -349,7 +349,7 @@ end
         vals[i] = _step_sat_tracking_loop(
             sat,
             tracking_loop,
-            sampling_frequency,
+            sampling_freq,
             noise,
             sample_index_offset,
         )
@@ -401,13 +401,13 @@ whether from the software correlate phase or from
 """
 function step_tracking_loops!(
     track_state::TrackState{<:Any,<:AbstractTrackingLoop},
-    sampling_frequencies::Union{SamplesByBand,NamedTuple,AbstractDict},
+    sampling_freqs::Union{SamplesByBand,NamedTuple,AbstractDict},
 )
     _foreach_group!(
         _step_group_tracking_loops!,
         track_state.groups,
         track_state.tracking_loop,
-        sampling_frequencies,
+        sampling_freqs,
         track_state.noise_estimators,
         track_state.sample_index_offsets,
     )

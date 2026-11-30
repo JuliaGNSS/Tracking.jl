@@ -23,12 +23,12 @@ The number of samples left from `current_code_phase` to the end of an integratio
 function calc_num_samples_left_to_integrate(
     signal::AbstractGNSSSignal,
     num_code_periods::Int,
-    sampling_frequency,
+    sampling_freq,
     current_code_doppler,
     current_code_phase,
 )
     num_chips_left_to_integrate =
         calc_num_chips_left_to_integrate(signal, num_code_periods, current_code_phase)
-    code_frequency = get_chip_rate(signal) + current_code_doppler
-    ceil(Int, num_chips_left_to_integrate * sampling_frequency / code_frequency)
+    code_freq = get_chip_rate(signal) + current_code_doppler
+    ceil(Int, num_chips_left_to_integrate * sampling_freq / code_freq)
 end
