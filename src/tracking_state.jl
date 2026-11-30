@@ -1,6 +1,88 @@
 """
 $(SIGNATURES)
 
+The tracking state: the satellites of every signal group and the tracking loop.
+
+`groups` is a NamedTuple of [`SignalGroup`](@ref)s.
+
+`noise_estimators` is a NamedTuple of
+[`AbstractNoiseDensityEstimator`](@extref TrackingLoops.AbstractNoiseDensityEstimator)s keyed by
+**signal** id (`GNSSSignals.get_signal_id`), since the post-correlation floor
+depends on the despreading modulation. Only signals whose C/N₀ estimator reads a
+noise density (see
+[`requires_noise_density`](@extref TrackingLoops.requires_noise_density-Tuple{Type{<:TrackingLoops.AbstractCN0Estimator}}))
+get one, so the others pay nothing. They average **in place**.
+
+`noise_descriptor` is per-call **scratch**: a heap cell where the correlate step
+parks the NCO update span's noise descriptors, so a threaded backend reaches them through one
+pointer (see `_park_noise_items!`). Every derived `TrackState` shares it.
+
+`sample_index_offsets` counts, per band (keyed by `get_band_id`), the samples earlier
+[`track!`](@ref) calls consumed: the origin of the current samples on a sample grid
+that runs on across calls. [`step_tracking_loops!`](@ref) adds it to an integration's
+sample index, so a tracking loop with shared state of its own (TrackingLoops'
+`VectorTrackingLoop`) sees every satellite on one time grid. The in-place mutators
+share it; [`track`](@ref), [`merge_sats`](@ref), [`add_satellite`](@ref) and
+[`remove_satellite`](@ref) give their result a copy.
+
+A fresh `TrackState` starts every band at `0`. To carry such a tracking loop over into
+a rebuilt `TrackState` (e.g. to add a band), pass the old state's offsets as the
+`sample_index_offsets` keyword, or the tracking loop receives integrations from its
+past. A band the old state did not track starts at `elapsed_time * sampling_frequency`
+samples of the new band.
+"""
+struct TrackState{G<:SignalGroups,TL<:AbstractTrackingLoop,NE<:NoiseDensityEstimators}
+    groups::G
+    tracking_loop::TL
+    noise_estimators::NE
+    noise_descriptor::Base.RefValue{Any}
+    sample_index_offsets::Dict{Symbol,Int}
+end
+
+# A fresh state gets an empty descriptor cell; derived states pass theirs on
+# (allocation-free steady state).
+TrackState(
+    groups::SignalGroups,
+    tracking_loop::AbstractTrackingLoop,
+    noise_estimators::NoiseDensityEstimators;
+    sample_index_offsets = nothing,
+) = TrackState(
+    groups,
+    tracking_loop,
+    noise_estimators,
+    Base.RefValue{Any}(nothing),
+    _initial_sample_index_offsets(groups, sample_index_offsets),
+)
+
+# A fresh `Dict` with every band at `0`, overridden by the caller's offsets.
+function _initial_sample_index_offsets(groups::SignalGroups, sample_index_offsets)
+    offsets = Dict{Symbol,Int}(get_band_id(group.band) => 0 for group in groups)
+    isnothing(sample_index_offsets) && return offsets
+    for (band, offset) in pairs(sample_index_offsets)
+        haskey(offsets, band) || throw(
+            ArgumentError(
+                string(
+                    "`sample_index_offsets` names band `",
+                    band,
+                    "`, which no group of this TrackState tracks (bands: ",
+                    join(keys(offsets), ", "),
+                    ").",
+                ),
+            ),
+        )
+        offset >= 0 || throw(
+            ArgumentError(
+                "`sample_index_offsets` must be non-negative, got $band => $offset.",
+            ),
+        )
+        offsets[band] = offset
+    end
+    offsets
+end
+
+"""
+$(SIGNATURES)
+
 Construct a fresh `TrackState` from a declaration of which signals each group
 tracks. A *group* is a set of satellites with the same signal tuple, hence the
 same concrete `TrackedSat` type (type stability of the hot loop). The first signal
