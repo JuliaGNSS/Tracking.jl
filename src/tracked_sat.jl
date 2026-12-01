@@ -296,6 +296,10 @@ struct TrackedSat{Signals<:Tuple{Vararg{TrackedSignal}},D}
     code_doppler::typeof(1.0Hz)
     carrier_phase::Float64
     carrier_doppler::typeof(1.0Hz)
+    # The carrier-Doppler phase since the satellite was added: whole cycles, and the
+    # fraction in [0, 1) (see `get_accumulated_carrier_phase`).
+    accumulated_carrier_cycles::Int
+    accumulated_carrier_phase_fraction::Float64
     next_sample_index::Int
     signals::Signals
     loop_state::D
@@ -374,6 +378,8 @@ function TrackedSat(
         code_doppler,
         float(carrier_phase),
         carrier_doppler,
+        0,
+        0.0,
         1,
         map(s -> _join_satellite(s, prn, driver_carrier_phase_offset), tracked_signals),
         loop_state,
@@ -442,6 +448,8 @@ function TrackedSat(
     code_doppler = nothing,
     carrier_phase = nothing,
     carrier_doppler = nothing,
+    accumulated_carrier_cycles = nothing,
+    accumulated_carrier_phase_fraction = nothing,
     next_sample_index = nothing,
     signals::Maybe{Signals} = nothing,
     loop_state::Maybe{D} = nothing,
@@ -452,6 +460,10 @@ function TrackedSat(
         isnothing(code_doppler) ? sat.code_doppler : code_doppler,
         isnothing(carrier_phase) ? sat.carrier_phase : carrier_phase,
         isnothing(carrier_doppler) ? sat.carrier_doppler : carrier_doppler,
+        isnothing(accumulated_carrier_cycles) ? sat.accumulated_carrier_cycles :
+        accumulated_carrier_cycles,
+        isnothing(accumulated_carrier_phase_fraction) ?
+        sat.accumulated_carrier_phase_fraction : accumulated_carrier_phase_fraction,
         isnothing(next_sample_index) ? sat.next_sample_index : next_sample_index,
         isnothing(signals) ? sat.signals : signals,
         isnothing(loop_state) ? sat.loop_state : loop_state,
@@ -488,11 +500,47 @@ get_code_doppler(sat::TrackedSat) = sat.code_doppler
 $(SIGNATURES)
 
 Get the carrier phase of the replica in cycles, folded to [-0.5, 0.5): not the
-accumulated carrier-phase measurement, for which a host adds
-[`calc_carrier_phase_correction`](@ref TrackingLoops.calc_carrier_phase_correction(::TrackState, ::Union{Integer, Symbol, Val}, ::Any))
-and counts the cycles itself.
+accumulated carrier-phase measurement, see [`get_accumulated_carrier_phase`](@ref).
 """
 get_carrier_phase(sat::TrackedSat) = sat.carrier_phase
+
+"""
+$(SIGNATURES)
+
+The carrier phase the replica has accumulated from the carrier Doppler since the
+satellite was added, in cycles, not folded: the carrier Doppler integrated over every
+sample tracked, counted from the NCO step by step. The intermediate frequency is left
+out, so the count does not depend on the front end.
+
+It grows for a closing satellite, whose carrier Doppler is positive; RINEX `L` runs the
+other way, with the range. The carrier-phase measurement is this plus
+[`calc_carrier_phase_correction`](@ref TrackingLoops.calc_carrier_phase_correction(::TrackState, ::Union{Integer, Symbol, Val}, ::Any)),
+which is zero for the scalar loops.
+
+Tracking does not detect cycle slips: the count runs on through a loss of lock, which
+[`is_phase_locked`](@ref TrackingLoops.is_phase_locked(::TrackedSat)) tells, and a
+Costas loop's half-cycle ambiguity stays in it until the bit polarity is known
+([`get_bit_polarity`](@ref TrackingLoops.get_bit_polarity(::TrackedSignal))). A host
+that starts a new phase arc at a slip keeps the count's value at the arc's start and
+differences against it.
+
+A newly built `TrackedSat` starts at zero, so adding a satellite, or replacing one by
+PRN with [`add_satellite!`](@ref), restarts the count: a host ends the satellite's
+phase arc there. A carrier phase set through `TrackedSat(sat; carrier_phase)` is not
+counted.
+"""
+get_accumulated_carrier_phase(sat::TrackedSat) =
+    sat.accumulated_carrier_cycles + sat.accumulated_carrier_phase_fraction
+
+# Adds `cycles` to the satellite's accumulated carrier phase, carrying the whole cycles
+# into the integer count, so the stored fields keep full precision however long the
+# satellite is tracked. `get_accumulated_carrier_phase` sums them into one `Float64`,
+# about 1e-7 cycles coarse after a day of tracking.
+@inline function _accumulate_carrier_phase(sat::TrackedSat, cycles::Float64)
+    total = sat.accumulated_carrier_phase_fraction + cycles
+    whole = floor(total)
+    sat.accumulated_carrier_cycles + Int(whole), total - whole
+end
 
 """
 $(SIGNATURES)

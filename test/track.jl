@@ -28,6 +28,7 @@ using Tracking:
     add_satellite!,
     get_code_phase,
     get_carrier_phase,
+    get_accumulated_carrier_phase,
     calc_carrier_phase_correction,
     get_code_doppler,
     get_carrier_doppler,
@@ -217,6 +218,48 @@ end
         @test vector == scalar
         @test get_loop_state(get_tracked_sat(track_state, 1)) isa VectorLoopState
     end
+end
+
+@testset "The accumulated carrier phase counts the carrier Doppler, unfolded" begin
+    gpsl1, fs, carrier_doppler, chunks = _noisy_gpsl1_chunks(200)
+    function run(intermediate_frequency)
+        track_state = TrackState(; signal = gpsl1)
+        track_state = add_satellite!(
+            track_state;
+            prn = 1,
+            code_phase = 100.2,
+            carrier_phase = 0.1,
+            carrier_doppler = 1005.0Hz,
+        )
+        @test get_accumulated_carrier_phase(track_state, 1) == 0.0
+        history = Float64[]
+        for (k, chunk) in enumerate(chunks)
+            t = (((k-1)*4000):(k*4000-1)) ./ ustrip(Hz, fs)
+            shifted = chunk .* cis.(2π .* ustrip(Hz, intermediate_frequency) .* t)
+            track_state = track(shifted, track_state, fs; intermediate_frequency)
+            push!(history, @inferred get_accumulated_carrier_phase(track_state, 1))
+            # The replica advances by the intermediate frequency plus the Doppler, the
+            # count by the Doppler alone.
+            @test rem(
+                history[end] + 0.1 + ustrip(Hz, intermediate_frequency) * k * 1e-3 -
+                get_carrier_phase(track_state, 1),
+                1.0,
+                RoundNearest,
+            ) ≈ 0 atol = 1e-6
+        end
+        # A re-initialisation keeps the count: the NCO runs on.
+        @test get_accumulated_carrier_phase(reinit_loop_states!(track_state), 1) ==
+              history[end]
+        history
+    end
+    baseband = run(0.0Hz)
+    # One cycle per 1 ms chunk at the 1 kHz Doppler, once the loop has pulled in
+    # from 1005 Hz.
+    @test all(d -> abs(d - 1) < 0.01, diff(baseband)[100:end])
+    @test abs(baseband[end] - ustrip(Hz, carrier_doppler) * 0.2) < 1
+    # The intermediate frequency, 50000 cycles over the run, does not enter the count;
+    # the runs differ only through the replica's sine table (about 1e-5 cycles).
+    @test maximum(abs.(run(250e3Hz) .- baseband)) < 1e-4
 end
 
 # A tracking loop implementing only TrackingLoops' interface, counting the integrations

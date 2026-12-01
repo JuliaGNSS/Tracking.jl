@@ -22,6 +22,7 @@ using Tracking:
     get_code_phase,
     get_code_doppler,
     get_carrier_phase,
+    get_accumulated_carrier_phase,
     get_carrier_doppler,
     get_num_integrated_samples,
     get_next_sample_index,
@@ -285,6 +286,23 @@ end
         @test reader(track_state, 1) == 0
         @test reader(track_state, :default, 1, 1) == 0
     end
+end
+
+@testset "The accumulated carrier phase carries whole cycles into its count" begin
+    sat = TrackedSat(GPSL1CA(), 1, 0.0, 1000.0Hz)
+    @test get_accumulated_carrier_phase(sat) == 0.0
+    # Far into a long track the stored fraction keeps full precision; the sum below is
+    # exact only because 10^12 + 0.25 is representable.
+    sat = TrackedSat(
+        sat;
+        accumulated_carrier_cycles = 10^12,
+        accumulated_carrier_phase_fraction = 0.25,
+    )
+    @test Tracking._accumulate_carrier_phase(sat, 0.5) == (10^12, 0.75)
+    @test Tracking._accumulate_carrier_phase(sat, 2.875) == (10^12 + 3, 0.125)
+    # A receding satellite counts down.
+    @test Tracking._accumulate_carrier_phase(sat, -0.5) == (10^12 - 1, 0.75)
+    @test get_accumulated_carrier_phase(sat) == 10^12 + 0.25
 end
 
 end

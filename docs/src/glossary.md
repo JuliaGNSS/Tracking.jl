@@ -39,10 +39,11 @@ of the one before. The terms below are this package's own.
 - **Signal group**: a [`SignalGroup`](@ref), the satellites tracking one tuple of
   signals on one band and antenna array, addressed by its `group_key`.
 - **Replica carrier phase**: [`get_carrier_phase`](@ref), the phase of the carrier
-  replica in cycles, folded to `[-0.5, 0.5)`; not the accumulated carrier-phase
-  measurement (RINEX `L`), for which a host adds
+  replica in cycles, folded to `[-0.5, 0.5)`.
+- **Accumulated carrier phase**: [`get_accumulated_carrier_phase`](@ref), the carrier
+  Doppler integrated since the satellite was added, in cycles, not folded; with
   [`calc_carrier_phase_correction`](@ref TrackingLoops.calc_carrier_phase_correction(::TrackState, ::Union{Integer, Symbol, Val}, ::Any))
-  and counts the cycles itself.
+  the carrier-phase measurement (RINEX `L`, with the opposite sign).
 
 ## Sign conventions
 
