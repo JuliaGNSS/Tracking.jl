@@ -19,6 +19,10 @@ function _advance_sat(
         sampling_freq,
         sat.carrier_phase,
     )
+    # The same advance without the intermediate frequency's part, unfolded.
+    doppler_cycles = num_integrated_samples * sat.carrier_doppler / sampling_freq
+    accumulated_carrier_cycles, accumulated_carrier_phase_fraction =
+        _accumulate_carrier_phase(sat, Float64(uconvert(NoUnits, doppler_cycles)))
     # Wraps at the primary code before sync and at the bit / secondary-code
     # period after (GPS L1 C/A: 1023, then 20460), so consumers such as
     # PositionVelocityTime.jl know the code period; see `current_code_phase_period`.
@@ -41,6 +45,8 @@ function _advance_sat(
         sat;
         code_phase,
         carrier_phase,
+        accumulated_carrier_cycles,
+        accumulated_carrier_phase_fraction,
         next_sample_index = new_next_sample_index,
         signals = new_signals,
     )

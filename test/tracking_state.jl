@@ -500,17 +500,7 @@ end
     @test length(get_tracked_sats(ts, :default)) == 1
     @test get_tracked_sats(ts2, :default) === get_tracked_sats(ts, :default)
 
-    sat = get_tracked_sat(ts2, :default, 1)
-    sat2 = TrackedSat(
-        sat.prn + 1,
-        sat.code_phase,
-        sat.code_doppler,
-        sat.carrier_phase,
-        sat.carrier_doppler,
-        sat.next_sample_index,
-        sat.signals,
-        sat.loop_state,
-    )
+    sat2 = TrackedSat(GPSL1CA(), 2, 0.0, 100.0Hz; tracking_loop = RebuildingTrackingLoop(0))
     ts3 = add_satellite!(ts2, :default, sat2)
     @test ts3.tracking_loop.num_registered == 2
     @test length(get_tracked_sats(ts3, :default)) == 2
