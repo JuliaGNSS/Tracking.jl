@@ -303,16 +303,7 @@ end
         sat2_pre.loop_state;
         bandwidths = LoopBandwidths(; wide_carrier = 36.0Hz, code = 2.0Hz),
     )
-    sat2 = TrackedSat(
-        sat2_pre.prn,
-        sat2_pre.code_phase,
-        sat2_pre.code_doppler,
-        sat2_pre.carrier_phase,
-        sat2_pre.carrier_doppler,
-        sat2_pre.next_sample_index,
-        sat2_pre.signals,
-        sat2_de,
-    )
+    sat2 = TrackedSat(sat2_pre; loop_state = sat2_de)
     tracked = [sat1, sat2]
 
     @test sat1_de.bandwidths.wide_carrier == 50.0Hz

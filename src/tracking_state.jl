@@ -899,6 +899,8 @@ get_code_doppler(track_state::TrackState, id...) =
     get_code_doppler(get_tracked_sat(track_state, id...))
 get_carrier_phase(track_state::TrackState, id...) =
     get_carrier_phase(get_tracked_sat(track_state, id...))
+get_accumulated_carrier_phase(track_state::TrackState, id...) =
+    get_accumulated_carrier_phase(get_tracked_sat(track_state, id...))
 get_carrier_doppler(track_state::TrackState, id...) =
     get_carrier_doppler(get_tracked_sat(track_state, id...))
 get_next_sample_index(track_state::TrackState, id...) =
@@ -929,8 +931,8 @@ band's sampling frequency the latest integration stored. The group can be omitte
 single-group `TrackState`.
 
 The whole cycles only count against a replica phase that counts them too:
-`get_carrier_phase` wraps, so a RINEX host builds `L` from its own accumulated
-replica phase (e.g. the integrated carrier Doppler) plus this.
+`get_carrier_phase` wraps, so a RINEX host builds `L` from
+[`get_accumulated_carrier_phase`](@ref) plus this.
 
 Only valid right after `track`/`track!`: a host feeding correlator outputs through
 [`append_correlator_bank_output!`](@ref) calls `TrackingLoops.calc_carrier_phase_correction`
