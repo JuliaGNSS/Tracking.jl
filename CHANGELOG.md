@@ -1,5 +1,12 @@
 # Changelog
 
+# [12.1.0](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.0.0...v12.1.0) (2026-12-07)
+
+
+### Features
+
+* **sat:** count the carrier phase the replica accumulates from the carrier Doppler ([a8c1dfd](https://github.com/JuliaGNSS/Tracking.jl/commit/a8c1dfda251b453ad58166ebfb41acd0ec668f09))
+
 # [12.0.0](https://github.com/JuliaGNSS/Tracking.jl/compare/v11.2.0...v12.0.0) (2026-11-30)
 
 
