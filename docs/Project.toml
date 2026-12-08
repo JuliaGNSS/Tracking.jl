@@ -13,5 +13,11 @@ TrackingLoops = "89eadfff-3a96-4166-8be0-4e8bed6efc30"
 Tracking = {path = ".."}
 
 [compat]
+Accessors = "0.1.46"
+Dictionaries = "0.4.6"
 Documenter = "1"
 DocumenterInterLinks = "1"
+GNSSSignals = "5.0.0"
+StaticArrays = "1.9.26"
+TrackingLoopFilters = "2.0.0"
+TrackingLoops = "7.0.0"
