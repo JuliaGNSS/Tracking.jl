@@ -229,13 +229,36 @@ OneBitScratchBuffers() =
     OneBitScratchBuffers(Int8[], UInt64[], UInt64[], UInt64[], UInt64[], UInt64[], UInt64[])
 
 # The sample sign planes are the same for every satellite on a band, so with more than
-# one satellite `_dc_one_group!` packs them once per group (aligned to sample 1, with funnel
-# pad words), before the per-sat loop; each sat funnel-realigns its block from them.
+# one satellite in a group `_dc_one_group!` packs them (aligned to sample 1, with funnel
+# pad words) before the per-sat loop; each sat funnel-realigns its block from them.
+# The backend keeps one set per band (see `_band_buffers!`), packed once per band for
+# each new set of samples and shared by the band's groups and NCO update spans.
+# `generation` is the backend's sample generation they were packed from (see
+# `_new_samples!`), `-1` if never.
 struct OneBitBandBuffers
     mrband::Vector{UInt64}
     miband::Vector{UInt64}
+    generation::Base.RefValue{Int}
 end
-OneBitBandBuffers() = OneBitBandBuffers(UInt64[], UInt64[])
+OneBitBandBuffers() = OneBitBandBuffers(UInt64[], UInt64[], Ref(-1))
+
+# Empty planes, selecting the per-sat direct pack; never packed into.
+const _NO_ONEBIT_BAND = OneBitBandBuffers()
+
+# A bit-wise backend's packed planes for band `band_id`, created empty on first use.
+# Keyed by band, as `track!`'s `samples_unchanged` passes reuse every band's planes:
+# one set shared by all bands would leave each band but the last packed correlating
+# that band's samples.
+@inline _band_buffers!(dc, band_id::Symbol) = get!(valtype(dc.bands), dc.bands, band_id)
+
+# Whether `band`'s planes still need packing from the current samples. Every group on
+# the band shares them, so with several groups on one band (GPS L1 C/A and Galileo
+# E1B on L1) the first packs and the rest reuse it.
+@inline function _claim_band_pack!(dc, band)
+    band.generation[] == dc.generation[] && return false
+    band.generation[] = dc.generation[]
+    return true
+end
 
 # Pack the band's `M` sample sign planes; plane `j` occupies `stride` words at
 # `(j-1)*stride`, ending in zero funnel pad words.
@@ -327,7 +350,13 @@ struct OneBitDownconvertAndCorrelator{
     B<:Union{OneBitScratchBuffers,Vector{OneBitScratchBuffers}},
 } <: AbstractDownconvertAndCorrelator
     buffers::B
-    band::OneBitBandBuffers
+    # The planes the kernels read, set per group by `_dc_one_group!`: its band's, or
+    # empty planes that select the per-sat direct pack.
+    band::Base.RefValue{OneBitBandBuffers}
+    # One packed set per band id, kept across calls.
+    bands::Dict{Symbol,OneBitBandBuffers}
+    # Counts the calls that brought new samples (see `_new_samples!`).
+    generation::Base.RefValue{Int}
     block_length::Int
 end
 
@@ -336,7 +365,9 @@ OneBitDownconvertAndCorrelator(;
     threaded::Bool = false,
 ) = OneBitDownconvertAndCorrelator(
     _scratch_sets(OneBitScratchBuffers, threaded),
-    OneBitBandBuffers(),
+    Ref(_NO_ONEBIT_BAND),
+    Dict{Symbol,OneBitBandBuffers}(),
+    Ref(0),
     Int(block_length),
 )
 
@@ -450,7 +481,7 @@ OneBitDownconvertAndCorrelator(;
         code_phase0 = Float64(code_phase)
         num_rows = size(samples, 1)
         p_sig = Ptr{Int16}(pointer(samples))
-        band = dc.band                              # band-shared sample sign planes (>1 sat)
+        band = dc.band[]                            # band-shared sample sign planes (>1 sat)
         band_shared = use_band_cache && !isempty(band.mrband)  # pre-packed per group when it pays off
         bandstride = cld(num_rows, 64) + 2          # per-antenna plane stride in `band` (see _ob_pack_band!)
 
@@ -630,7 +661,7 @@ function _onebit_hybrid_blocked!(
     code_phase0 = Float64(code_phase)
     num_rows = size(samples, 1)
     p_sig = Ptr{Int16}(pointer(samples))
-    band = dc.band                              # band-shared sample sign planes (>1 sat)
+    band = dc.band[]                            # band-shared sample sign planes (>1 sat)
     band_shared = use_band_cache && !isempty(band.mrband)
     bandstride = cld(num_rows, 64) + 2
 
@@ -1017,7 +1048,7 @@ end
         carphase = Float64(carrier_phase)
         num_rows = size(samples, 1)
         p_sig = Ptr{Int16}(pointer(samples))
-        band = dc.band                              # band-shared sample sign planes (>1 sat)
+        band = dc.band[]                            # band-shared sample sign planes (>1 sat)
         band_shared = !isempty(band.mrband)
         bandstride = cld(num_rows, 64) + 2
         $setup
@@ -1178,7 +1209,6 @@ end
     nco_update_index::Int,
     nco_update_interval,
     stop_before_partial::Bool,
-    samples_unchanged::Bool,
     noise_items::_NoiseWork,
     n_noise::Int,
 )
@@ -1187,26 +1217,27 @@ end
     band_samples = samples_by_band[get_band_id(g.band)]
     _check_sample_type(dc, band_samples)
     # Pack the band's sample planes once for >1 sat (see `OneBitBandBuffers`); for one
-    # sat the direct pack is cheaper, so empty the band buffer to select it. Noise items
-    # never read the planes, so only the satellite count decides.
-    samples = band_samples.samples
-    if samples_unchanged
-        # Same buffer as the previous call with this dc: the band state is still valid.
-    elseif length(vals) > 1
-        nsamp = get_num_samples(band_samples)
-        M = samples isa AbstractMatrix ? size(samples, 2) : 1
-        num_rows = samples isa AbstractMatrix ? size(samples, 1) : length(samples)
-        GC.@preserve samples _ob_pack_band!(
-            dc.band,
-            samples,
-            nsamp,
-            M,
-            Ptr{Int16}(pointer(samples)),
-            num_rows,
-        )
+    # sat the direct pack is cheaper, so empty planes select it. Noise items never read
+    # the planes, so only the satellite count decides.
+    if length(vals) > 1
+        band = _band_buffers!(dc, get_band_id(g.band))
+        if _claim_band_pack!(dc, band)
+            samples = band_samples.samples
+            nsamp = get_num_samples(band_samples)
+            M = samples isa AbstractMatrix ? size(samples, 2) : 1
+            num_rows = samples isa AbstractMatrix ? size(samples, 1) : length(samples)
+            GC.@preserve samples _ob_pack_band!(
+                band,
+                samples,
+                nsamp,
+                M,
+                Ptr{Int16}(pointer(samples)),
+                num_rows,
+            )
+        end
+        dc.band[] = band
     else
-        resize!(dc.band.mrband, 0)
-        resize!(dc.band.miband, 0)
+        dc.band[] = _NO_ONEBIT_BAND
     end
     num_buffer_samples = get_num_samples(band_samples)
     nco_update_sample_range = _nco_update_sample_range(
@@ -1231,6 +1262,9 @@ end
 
 # The public `downconvert_and_correlate(!)` entry points are the backend-agnostic ones of
 # downconvert_and_correlate_cpu.jl.
+
+# New samples: every band's planes are stale until a group on it packs them again.
+@inline _new_samples!(dc::OneBitDownconvertAndCorrelator) = (dc.generation[] += 1; nothing)
 
 # Reject non-`Complex{Int16}` sample buffers up front (12-bit ADC contract). A hook rather
 # than inline in `_dc_one_group!`, so the noise work, resolved before the group loop,

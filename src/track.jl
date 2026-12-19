@@ -125,7 +125,7 @@ function track!(
     # covers boundary to boundary at the updated Doppler: every integration sees
     # one Doppler, and each correction takes effect at its completing boundary.
     # The buffers are fixed for the call, so sample-derived caches (the bit
-    # backends' band pack) are built on the first pass only.
+    # backends' per-band pack) are built on the first pass only.
     nco_update_index = 0
     while _nco_updates_left(nco_update_interval, nco_update_index, samples_by_band)
         downconvert_and_correlate!(

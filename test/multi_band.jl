@@ -2,11 +2,12 @@ module MultiBandTest
 
 using Test: @test, @testset, @inferred, @test_throws
 using GNSSSignals: CBOC
-using Unitful: Hz
+using Unitful: Hz, ms
 using GNSSSignals:
     GPSL1CA,
     GPSL5I,
     GalileoE1B,
+    GalileoE5aI,
     L1,
     L5,
     gen_code,
@@ -23,6 +24,10 @@ using Tracking:
     add_satellite!,
     get_band_ids,
     get_carrier_doppler,
+    get_code_phase,
+    get_last_filtered_prompt,
+    OneBitDownconvertAndCorrelator,
+    TwoBitDownconvertAndCorrelator,
     _validate_equal_durations
 using TrackingLoops: NumAnts, get_num_ants
 
@@ -42,6 +47,10 @@ function _make_signal(
     cis.(2π .* carrier_doppler .* range ./ sampling_frequency) .*
     gen_code(num_samples, s, prn, sampling_frequency, code_freq, start_code_phase)
 end
+
+# Quantise a unit-amplitude signal to the 12-bit-ADC `Complex{Int16}` the bit-wise
+# backends take.
+_to_int16(x) = complex.(round.(Int16, real.(x) .* 600), round.(Int16, imag.(x) .* 600))
 
 @testset "BandSamples takes the intermediate frequency as a keyword" begin
     buf = zeros(ComplexF64, 100)
@@ -254,6 +263,105 @@ end
     end
     @test err isa ArgumentError
     @test !occursin("Hz^-1", err.msg)
+end
+
+# The bit-wise backends pack each band's sample planes once per new set of samples
+# and reuse them across the band's groups and NCO update spans. Each band must keep
+# its own planes; a second multi-satellite group on a band reuses the first one's
+# pack; a single-satellite group (direct pack) must not disturb them; and new samples
+# in the same buffer must be packed again. So every group matches tracking it on its
+# own, call after call, with each call fed the next chunk into the same buffers.
+@testset "Multi-band track! with $(nameof(B)) matches per-group tracking" for B in (
+    OneBitDownconvertAndCorrelator,
+    TwoBitDownconvertAndCorrelator,
+)
+    fs = (L1 = 10e6Hz, L5 = 25e6Hz)
+    chunk = (L1 = 40000, L5 = 100000)   # 4 ms per call: several NCO update spans
+    num_calls = 2
+    cd = (L1 = 200Hz, L5 = -150Hz)
+    cp = 100.0
+    # Two multi-satellite groups on L1 (the second reuses the first's pack), then a
+    # single-satellite group (the direct pack) ahead of L5's multi-satellite group.
+    # Order matters: a single-satellite group last would, with one plane buffer
+    # shared by all bands, empty it and mask a stale pack behind the direct pack.
+    groups = (
+        (key = :gps_l1, signal = GPSL1CA, prns = (1, 5, 12), band = :L1),
+        (key = :gal_e1b, signal = GalileoE1B, prns = (11, 19), band = :L1),
+        (key = :gal_e5a, signal = GalileoE5aI, prns = (11,), band = :L5),
+        (key = :gps_l5, signal = GPSL5I, prns = (1, 5, 12), band = :L5),
+    )
+    # Continuous signals over all calls, cut into one chunk per call.
+    signals = map((:L1, :L5)) do band
+        n = num_calls * chunk[band]
+        _to_int16(
+            sum(
+                _make_signal(grp.signal, prn, cd[band], cp, n, fs[band]) for
+                grp in groups if grp.band == band for prn in grp.prns
+            ),
+        )
+    end
+    signals = NamedTuple{(:L1, :L5)}(signals)
+    # One buffer per band, refilled every call as a receiver does: same memory,
+    # new content.
+    buffers = map(band -> similar(signals[band], chunk[band]), (L1 = :L1, L5 = :L5))
+    samples_by_band = map((L1 = :L1, L5 = :L5)) do band
+        BandSamples(buffers[band], fs[band])
+    end
+
+    function add_sats(ts, grp)
+        for prn in grp.prns
+            ts = add_satellite!(
+                ts;
+                prn,
+                group_key = grp.key,
+                code_phase = cp,
+                carrier_doppler = cd[grp.band] - 20Hz,
+            )
+        end
+        ts
+    end
+    multi = TrackState(;
+        signals = NamedTuple{map(grp -> grp.key, groups)}(
+            map(grp -> (grp.signal(),), groups),
+        ),
+    )
+    for grp in groups
+        multi = add_sats(multi, grp)
+    end
+    alone = map(groups) do grp
+        add_sats(TrackState(; signals = NamedTuple{(grp.key,)}(((grp.signal(),),))), grp)
+    end
+
+    # One span length for all, as each state would otherwise pick its own shortest
+    # code period (Galileo E1B alone: 4 ms).
+    nco_update_interval = 1ms
+    dc = B(; threaded = true)
+    for call = 1:num_calls
+        for band in (:L1, :L5)
+            copyto!(
+                buffers[band],
+                view(signals[band], (call-1)*chunk[band] .+ (1:chunk[band])),
+            )
+        end
+        track!(samples_by_band, multi; downconvert_and_correlator = dc, nco_update_interval)
+        # A fresh backend per reference call: it packs from scratch, so the
+        # references stay right even if invalidating the packs on new samples broke.
+        for (grp, ts) in zip(groups, alone)
+            track!(
+                NamedTuple{(grp.band,)}((samples_by_band[grp.band],)),
+                ts;
+                downconvert_and_correlator = B(; threaded = true),
+                nco_update_interval,
+            )
+        end
+        for (grp, ts) in zip(groups, alone), prn in grp.prns
+            @test get_last_filtered_prompt(multi, grp.key, prn) ==
+                  get_last_filtered_prompt(ts, grp.key, prn)
+            @test get_carrier_doppler(multi, grp.key, prn) ==
+                  get_carrier_doppler(ts, grp.key, prn)
+            @test get_code_phase(multi, grp.key, prn) == get_code_phase(ts, grp.key, prn)
+        end
+    end
 end
 
 @testset "Antenna shape mismatch errors" begin
