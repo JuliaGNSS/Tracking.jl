@@ -679,8 +679,9 @@ Doppler the tracking loop writes in between (as `track!` does). Default `false`.
 
 `samples_unchanged = true` promises every band's buffer holds the same content as on
 the previous call with this `dc`, so backends may reuse sample-derived caches (the
-bit-wise backends skip re-packing their band sign planes). `track!` passes it on every
-NCO update span after the first; keep `false` whenever a buffer may have been refilled.
+bit-wise backends skip re-packing the sign planes they keep per band). `track!` passes
+it on every NCO update span after the first; keep `false` whenever a buffer may have
+been refilled.
 
 `measure_noise = false` (default `true`) leaves every
 [`CorrelatorNoiseDensityEstimator`](@extref TrackingLoops.CorrelatorNoiseDensityEstimator)'s window
@@ -707,6 +708,7 @@ function downconvert_and_correlate!(
     # `measure_noise = false` skips resolving the noise work, not just running it.
     # Branching here, not in `_noise_items`, keeps each arm's `_NoiseWork` concretely
     # typed; the empty arm is the `()` specialisation the group tail compiles anyway.
+    samples_unchanged || _new_samples!(dc)
     groups = Tuple(track_state.groups)
     if measure_noise
         noise_items = _noise_items(
@@ -725,7 +727,6 @@ function downconvert_and_correlate!(
             nco_update_index,
             nco_update_interval,
             stop_before_partial,
-            samples_unchanged,
         )
     else
         _dc_groups!(
@@ -737,7 +738,6 @@ function downconvert_and_correlate!(
             nco_update_index,
             nco_update_interval,
             stop_before_partial,
-            samples_unchanged,
         )
     end
     return track_state
@@ -748,7 +748,7 @@ end
 # threaded backend the despread runs alongside the satellite correlations. Handing
 # them to one group (not every `_dc_one_group!`) despreads each signal exactly once
 # however the satellites are grouped. A state with no groups has no noise estimators.
-@inline _dc_groups!(::Tuple{}, args::Vararg{Any,8}) = nothing
+@inline _dc_groups!(::Tuple{}, args::Vararg{Any,7}) = nothing
 @inline function _dc_groups!(
     groups::Tuple{SignalGroup,Vararg{SignalGroup}},
     noise_items,
@@ -758,7 +758,6 @@ end
     nco_update_index,
     nco_update_interval,
     stop_before_partial,
-    samples_unchanged,
 )
     _dc_one_group!(
         first(groups),
@@ -767,7 +766,6 @@ end
         nco_update_index,
         nco_update_interval,
         stop_before_partial,
-        samples_unchanged,
         noise_items,
         n_noise,
     )
@@ -780,7 +778,6 @@ end
         nco_update_index,
         nco_update_interval,
         stop_before_partial,
-        samples_unchanged,
     )
 end
 
@@ -1013,6 +1010,10 @@ end
     min(round(Int, grid), num_samples)
 end
 
+# Called once per `downconvert_and_correlate!` call that may bring new samples
+# (`samples_unchanged = false`), before any group: invalidates sample-derived caches.
+@inline _new_samples!(::AbstractDownconvertAndCorrelator) = nothing
+
 # Per-backend sample-type check before any kernel runs; the integer backends reject
 # non-`Complex{Int16}` buffers with an `ArgumentError`.
 @inline _check_sample_type(::AbstractDownconvertAndCorrelator, band_samples) = nothing
@@ -1027,8 +1028,6 @@ end
     nco_update_index::Int,
     nco_update_interval,
     stop_before_partial::Bool,
-    # Only the bit-wise backends act on it.
-    samples_unchanged::Bool,
     noise_items::_NoiseWork,
     n_noise::Int,
 )
