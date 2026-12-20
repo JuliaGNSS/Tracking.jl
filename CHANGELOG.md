@@ -1,5 +1,17 @@
 # Changelog
 
+## [12.1.1](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.1.0...v12.1.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **dc:** keep the bit-wise backends' packed sample planes per band ([e4a462c](https://github.com/JuliaGNSS/Tracking.jl/commit/e4a462c343b421c3e8bce3d8246ca44d63e849ef))
+
+
+### Performance Improvements
+
+* **track:** stop allocating in multi-band track! by unrolling the band walks ([13afcf7](https://github.com/JuliaGNSS/Tracking.jl/commit/13afcf72eb176efb30f6c6e92b561c678b0aae43))
+
 # [12.1.0](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.0.0...v12.1.0) (2026-12-07)
 
 
