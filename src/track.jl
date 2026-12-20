@@ -204,23 +204,26 @@ end
 
 # True until the previous NCO update span reached the buffer end on every band, independent
 # of per-satellite progress. For `nco_update_index == 0`: is any buffer non-empty.
+# `map` over the bands' tuple unrolls; a `for` loop over a multi-band NamedTuple boxes
+# each `BandSamples`.
 @inline function _nco_updates_left(
     nco_update_interval,
     nco_update_index::Int,
     samples_by_band,
 )
-    for band_samples in samples_by_band
-        n = get_num_samples(band_samples)
-        last(
-            _nco_update_sample_range(
-                nco_update_interval,
-                nco_update_index - 1,
-                band_samples.sampling_frequency,
-                n,
-            ),
-        ) < n && return true
-    end
-    false
+    any(
+        map(values(samples_by_band)) do band_samples
+            n = get_num_samples(band_samples)
+            last(
+                _nco_update_sample_range(
+                    nco_update_interval,
+                    nco_update_index - 1,
+                    band_samples.sampling_frequency,
+                    n,
+                ),
+            ) < n
+        end,
+    )
 end
 
 # `nothing` => the smallest primary-code period of any tracked signal.
@@ -256,7 +259,8 @@ function _validate_nco_update_interval(nco_update_interval, samples_by_band::Sam
             "(with `using Unitful`); got $nco_update_interval.",
         ),
     )
-    for band_samples in samples_by_band
+    # Unrolled over the bands, as in `_nco_updates_left`.
+    map(values(samples_by_band)) do band_samples
         samples_per_nco_update =
             uconvert(NoUnits, nco_update_interval * band_samples.sampling_frequency)
         samples_per_nco_update >= 1 || throw(
@@ -265,6 +269,7 @@ function _validate_nco_update_interval(nco_update_interval, samples_by_band::Sam
                 "at sampling frequency $(band_samples.sampling_frequency); pick a longer interval.",
             ),
         )
+        nothing
     end
     nothing
 end

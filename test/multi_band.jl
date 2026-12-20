@@ -17,6 +17,7 @@ using GNSSSignals:
 
 using Tracking:
     TrackState,
+    CPUDownconvertAndCorrelator,
     BandSamples,
     SignalGroup,
     track,
@@ -361,6 +362,71 @@ end
                   get_carrier_doppler(ts, grp.key, prn)
             @test get_code_phase(multi, grp.key, prn) == get_code_phase(ts, grp.key, prn)
         end
+    end
+end
+
+# Gated to Julia ≥ 1.11: 1.10 leaves 3–8 kB per multi-band call on every backend.
+#
+# Inside a function: `@allocated` at module scope counts the boxing of globals.
+function measure_track!(samples_by_band, track_state, dc)
+    for _ = 1:8
+        track!(samples_by_band, track_state; downconvert_and_correlator = dc)
+    end
+    @allocated track!(samples_by_band, track_state; downconvert_and_correlator = dc)
+end
+
+if VERSION >= v"1.11"
+    @testset "Multi-band track! with $(nameof(B)) is allocation-free in steady state" for B in
+                                                                                          (
+        CPUDownconvertAndCorrelator,
+        OneBitDownconvertAndCorrelator,
+        TwoBitDownconvertAndCorrelator,
+    )
+        # A runtime loop over a multi-band `SamplesByBand` boxes each `BandSamples`;
+        # single-band states never showed it. Two satellites per band, so the bit-wise
+        # backends take their per-band sample-plane pack. Serial, as `@batch` keeps a
+        # residual.
+        fs_l1, fs_l5 = 4e6Hz, 25e6Hz
+        prns = (1, 5)
+        samples_by_band = (
+            L1 = BandSamples(
+                _to_int16(
+                    sum(
+                        _make_signal(GPSL1CA, prn, 200Hz, 100.0, 4000, fs_l1) for
+                        prn in prns
+                    ),
+                ),
+                fs_l1,
+            ),
+            L5 = BandSamples(
+                _to_int16(
+                    sum(
+                        _make_signal(GPSL5I, prn, -150Hz, 250.0, 25000, fs_l5) for
+                        prn in prns
+                    ),
+                ),
+                fs_l5,
+            ),
+        )
+        ts = TrackState(; signals = (gps_l1 = (GPSL1CA(),), gps_l5 = (GPSL5I(),)))
+        for prn in prns
+            ts = add_satellite!(
+                ts;
+                prn,
+                group_key = :gps_l1,
+                code_phase = 100.0,
+                carrier_doppler = 180Hz,
+            )
+            ts = add_satellite!(
+                ts;
+                prn,
+                group_key = :gps_l5,
+                code_phase = 250.0,
+                carrier_doppler = -170Hz,
+            )
+        end
+        dc = B(; threaded = false)
+        @test measure_track!(samples_by_band, ts, dc) == 0
     end
 end
 
