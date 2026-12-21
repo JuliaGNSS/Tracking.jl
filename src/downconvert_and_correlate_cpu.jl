@@ -47,24 +47,20 @@ pass it via the `downconvert_and_correlator` keyword; the default rebuilds the
 buffers on every call.
 
 The threaded variant holds one set of scratch buffers per thread, indexed by
-`Threads.threadid()` inside `@batch` (which pins each iteration to a thread). With more
-than one thread and more than one work item, each `@batch` launch (one per
-`downconvert_and_correlate!` call, so one per code period inside `track!`) keeps a
-Polyester allocation of ~96 B, bounded per launch and independent of the input
-buffer size. Measuring a noise density keeps it at ~96 B (the noise despreads ride
-the loop as extra items behind one pointer, see `_park_noise_items!`), but a
-single-satellite state then pays it too, as its loop has two items; in exchange the
-despread usually costs a fraction of its ~1.75 µs serial time.
+`Threads.threadid()`. It shares each group's satellites among up to `Threads.nthreads()`
+tasks: the calling task is one, and each other task is spawned on the default
+threadpool (`Threads.@spawn`). With one thread or one work item it runs inline and
+allocates nothing. Otherwise each launch (one per `downconvert_and_correlate!` call, so
+one per code period inside `track!`) allocates ~336 B per spawned task, bounded by the
+thread count and independent of the input buffer size, and costs ~2 µs for three tasks.
+Measuring a noise density adds work items (the noise despreads ride the loop as extra
+items behind one pointer, see `_park_noise_items!`), so a single-satellite state then
+spawns a task too; in exchange the despread usually costs a fraction of its ~1.75 µs
+serial time.
 
-Polyester copies everything the `@batch` region references into one argument tuple
-per launch. A tuple of only `isbits` members (bare `Array`s qualify, as `PtrArray`s)
-is elided; otherwise it is heap-allocated at its `sizeof`, with immutable structs
-copied by value and mutable objects as one pointer. The non-`isbits` member here is
-the GNSS samples (`GPSL1CA` wraps a `Matrix{Int16}` and a non-`isbits` `SignalLUT`),
-which code-replica generation needs. A prototype that generates from the LUT's bare
-arrays passed as separate arguments measures 0 B/launch at full throughput, but needs
-a GNSSSignals API that does not re-wrap them in a struct; a serial code-gen pre-pass
-also reaches 0 but serializes ~30 % of the work. Neither is worth ~96 B per launch.
+Julia's scheduler rather than a spinning worker pool such as Polyester's `@batch`, so
+that `track!` inside an application with its own tasks and allocations (a receiver)
+neither stalls the GC nor holds threads between calls (#278).
 """
 struct CPUDownconvertAndCorrelator{B<:Union{ScratchBuffers,Vector{ScratchBuffers}}} <:
        AbstractDownconvertAndCorrelator
@@ -153,8 +149,8 @@ end
 # one (the CPU kernels do; the Int16 and bit-wise kernels ignore it): the whole sample
 # buffer plus the correlator spread, since `gen_code_replica!` writes *at* `first(sample_range)`.
 # The CPU method draws it from the backend's per-thread `ScratchBuffers`, shared by
-# satellites and noise reference: each loop iteration, serial or `@batch`-pinned to a
-# thread, uses the slot alone.
+# satellites and noise reference: each loop iteration, serial or in one of the threaded
+# loop's tasks (which never yields mid-item), uses the slot alone.
 #
 # `use_band_cache = false` keeps a bit-wise backend from reading the band sign planes
 # packed once per group: the noise reference passes it, as the planes belong to the
@@ -662,7 +658,7 @@ end
 $(SIGNATURES)
 
 In-place version: writes the new `TrackedSat` values into each group's existing
-storage (threaded `@batch` iterations write disjoint slots) and returns
+storage (the threaded loop's tasks write disjoint slots) and returns
 `track_state`. Allocation-free in steady state, see [`track!`](@ref).
 
 `nco_update_interval` and `nco_update_index` restrict the pass to one NCO update span of a
@@ -784,7 +780,7 @@ end
 # The span's noise work: one descriptor per measured signal, keyed off
 # `noise_estimators`, so a signal two groups carry is measured once. Resolved on the
 # caller's thread, so `_check_sample_type` still throws its `ArgumentError` before
-# any kernel, and parked behind one pointer for the `@batch` closure (see
+# any kernel, and parked behind one pointer for the threaded loop's closure (see
 # `_park_noise_items!`).
 #
 # Walked by tuple recursion, as estimator types differ per signal and a runtime loop
@@ -814,9 +810,9 @@ end
 end
 
 # Park the descriptors in the `TrackState`'s reusable cell and return the box. The
-# `@batch` argument tuple copies an immutable descriptor by value (152 B for a
-# `CorrelatorNoiseDensityEstimator`, a `BandSamples` and a `GPSL1CA`, which raised a
-# launch from ~96 B to 240 B) but a mutable box as one 8 B pointer.
+# threaded loop's closure, and each spawned task's closure holding it, copy an immutable
+# descriptor by value (152 B for a `CorrelatorNoiseDensityEstimator`, a `BandSamples`
+# and a `GPSL1CA`) but a mutable box as one 8 B pointer.
 #
 # The box is reused across launches. Its type names the caller's `BandSamples`,
 # unknown until the first call, so the cell is a `Base.RefValue{Any}` holding a
@@ -1058,12 +1054,56 @@ end
 
 # Threading strategy for the group loop, declared per backend via `_threading`.
 struct _SerialLoop end
-struct _BatchLoop end
+struct _ThreadedLoop end
 
-# A backend holding one scratch set per thread (`threaded = true`) runs under `@batch`.
+# A backend holding one scratch set per thread (`threaded = true`) runs its loops as
+# tasks (`_foreach_task`).
 @inline _threading(dc::AbstractDownconvertAndCorrelator) = _threading_of(dc.buffers)
-@inline _threading_of(::Vector) = _BatchLoop()
+@inline _threading_of(::Vector) = _ThreadedLoop()
 @inline _threading_of(_) = _SerialLoop()
+
+# Run `f(k)` for each task index `k` in `1:ntasks` in parallel: tasks 2…ntasks spawned on
+# the default threadpool, task 1 the calling task, which then waits for the others. With
+# `ntasks == 1` it runs inline and allocates nothing.
+#
+# Julia's scheduler, not Polyester's `@batch`: `@batch` hands work to tasks pinned to
+# threads 2…N, which spin ~15 ms after each job, without a GC safepoint, before they
+# sleep. Called every few ms, as in a receiver, they never sleep. Every stop-the-world
+# GC then waits for their spin to run out, and the application's own tasks are left
+# one thread (#278). A spawned task costs a few hundred bytes and a few µs per launch.
+#
+# Per-thread scratch (`_this_thread`) stays sound: `f` never yields, so nothing
+# else runs on its thread until it is done.
+@inline function _foreach_task(f::F, ntasks::Int) where {F}
+    ntasks == 1 && return (f(1); nothing)
+    ntasks > 1 && _spawn_tasks(f, 2, ntasks)
+    return nothing
+end
+
+# Spawns task `k` and recurses, so no vector of tasks is needed; past the last
+# spawn the caller runs `f(1)`. Every task is waited for, even if one throws.
+function _spawn_tasks(f::F, k::Int, ntasks::Int) where {F}
+    t = Threads.@spawn f(k)
+    try
+        k < ntasks ? _spawn_tasks(f, k + 1, ntasks) : f(1)
+    finally
+        _wait_task(t)
+    end
+    return nothing
+end
+
+# Wait for a spawned task and rethrow what it threw as is, not wrapped in a
+# `TaskFailedException`: a kernel's `ArgumentError` (e.g. the bit-wise backends'
+# modulation gate) reaches the caller as it does from the serial loop.
+@noinline function _wait_task(t::Task)
+    try
+        wait(t)
+    catch e
+        e isa TaskFailedException && throw(e.task.exception)
+        rethrow()
+    end
+    return nothing
+end
 
 @inline _dc_group_loop!(
     dc::AbstractDownconvertAndCorrelator,
@@ -1093,9 +1133,10 @@ end
 # One costs about what a satellite's correlation does, and nearly nothing in wall
 # time where the satellites leave a thread idle. Thread-safe as each item is the only
 # writer of its estimator's window and RNG (so seeded runs stay reproducible), and
-# replica scratch is per thread.
+# replica scratch is per thread. Task `k` takes items `k, k + ntasks, …`, so
+# satellites of one signal, which sit next to each other, spread over the tasks.
 @inline function _dc_group_loop!(
-    ::_BatchLoop,
+    ::_ThreadedLoop,
     dc,
     vals,
     noise_items,
@@ -1103,11 +1144,16 @@ end
     args::Vararg{Any,6},
 )
     n = length(vals)
-    @batch for i = 1:(n+n_noise)
-        if i <= n
-            @inbounds vals[i] = _update_tracked_sat_correlator_bank(vals[i], dc, args...)
-        else
-            _run_noise_item!(i - n, noise_items, dc)
+    num_items = n + n_noise
+    ntasks = min(Threads.nthreads(), num_items)
+    _foreach_task(ntasks) do k
+        for i = k:ntasks:num_items
+            if i <= n
+                @inbounds vals[i] =
+                    _update_tracked_sat_correlator_bank(vals[i], dc, args...)
+            else
+                _run_noise_item!(i - n, noise_items, dc)
+            end
         end
     end
     return nothing

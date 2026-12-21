@@ -141,9 +141,9 @@ end
     end
 
     @test measure_reset!(track_state) == 0
-    # The threaded backend keeps a small residual (`@batch`'s
-    # ManualMemory.Reference and Bumper checkpoints inside Polyester's closure),
-    # capped loosely enough to still catch per-satellite allocations.
+    # The threaded backend spawns tasks when there is more than one
+    # work item (not here: one satellite, no noise despread), capped loosely enough
+    # to still catch per-satellite allocations.
     @test measure_est!(track_state, sampling_frequency) == 0
     if !threaded
         @test measure_dc!(dc, samples, track_state, sampling_frequency) == 0
@@ -196,26 +196,26 @@ end
 end
 
 # What the noise reference costs the threaded launch, below the loose cap above.
-# Polyester copies what a `@batch` region references into its argument tuple by
-# value, so the noise descriptor is reached through one box: one pointer more in
-# the tuple, one 16-byte size class at most. Asserted against a state that reads no
-# density, since the byte count is Polyester's to change; two satellites, so the
-# loop has a residual at all.
+# The loop closure, which each spawned task's closure holds by value, copies what it
+# captures, so the noise descriptor is reached through one box: one pointer more per
+# spawned task, one 16-byte size class each at most. Asserted against a state that
+# reads no density and has as many work items (three satellites against two plus the
+# noise despread), so both spawn the same tasks.
 @static if VERSION >= v"1.11"
     @testset "the noise reference adds one pointer to the threaded launch residual" begin
         sampling_frequency = 4e6Hz
         samples, gpsl1, carrier_doppler, start_code_phase = gen_samples(sampling_frequency)
-        make_state(make_cn0_estimator) = TrackState([
+        make_state(make_cn0_estimator, num_sats) = TrackState([
             TrackedSat(
                 gpsl1,
                 prn,
                 start_code_phase,
                 carrier_doppler - 20Hz;
                 cn0_estimator = make_cn0_estimator(),
-            ) for prn = 1:2
+            ) for prn = 1:num_sats
         ],)
-        plain_state = make_state(() -> NWPRCN0Estimator(gpsl1))
-        noise_state = make_state(NoiseReferencedCN0Estimator)
+        plain_state = make_state(() -> NWPRCN0Estimator(gpsl1), 3)
+        noise_state = make_state(NoiseReferencedCN0Estimator, 2)
         @test keys(plain_state.noise_estimators) == ()
         @test keys(noise_state.noise_estimators) == (:GPSL1CA,)
 
@@ -236,8 +236,10 @@ end
             )
         end
 
+        num_tasks = max(min(Threads.nthreads(), 3) - 1, 1)
         @test measure_dc!(noise_dc, samples, noise_state, sampling_frequency) <=
-              measure_dc!(plain_dc, samples, plain_state, sampling_frequency) + 16
+              measure_dc!(plain_dc, samples, plain_state, sampling_frequency) +
+              16 * num_tasks
 
         # The box is provisioned once and survives the copies `track` and
         # `track!` make.

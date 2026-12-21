@@ -439,12 +439,12 @@ const _NO_TWOBIT_BAND = TwoBitBandBuffers()
     nothing
 end
 
-# Below this many full words a `@batch` spawn costs more than it saves.
+# Below this many full words a task spawn costs more than it saves.
 const _TB_BAND_PAR_MIN = 512
 
 # Pack the band's `M` sign + magnitude planes; plane `j` occupies `stride` words at
 # `(j-1)*stride`, ending in two zero funnel pad words. The pack sits on the critical path
-# before the per-sat `@batch`, so the threaded backend splits large captures' full words
+# before the per-sat loop, so the threaded backend splits large captures' full words
 # across threads.
 function _tb_pack_band!(
     band::TwoBitBandBuffers,
@@ -467,13 +467,11 @@ function _tb_pack_band!(
     r = num_samples & 63
     full = fld(num_samples, 64)
     if threaded && M * full >= _TB_BAND_PAR_MIN
-        nch = min(Threads.nthreads(), cld(M * full, _TB_BAND_PAR_MIN))
-        # One isbits capture: past a few captures Polyester falls back to a closure
-        # `@cfunction`, unsupported on aarch64.
-        prm = (; per = cld(full, nch), full, M, stride, num_rows, moff, mlim)
-        @batch for c = 1:nch
-            wlo = (c - 1) * prm.per
-            whi = min(c * prm.per, prm.full) - 1
+        ntasks = min(Threads.nthreads(), cld(M * full, _TB_BAND_PAR_MIN))
+        prm = (; per = cld(full, ntasks), full, M, stride, num_rows, moff, mlim)
+        _foreach_task(ntasks) do k
+            wlo = (k - 1) * prm.per
+            whi = min(k * prm.per, prm.full) - 1
             for j = 1:prm.M
                 _tb_pack_band_words!(
                     band,
@@ -1667,7 +1665,7 @@ end
                 Ptr{Int16}(pointer(samples)),
                 num_rows,
                 dc.magnitude_threshold,
-                _threading(dc) isa _BatchLoop,
+                _threading(dc) isa _ThreadedLoop,
             )
         end
         dc.band[] = band

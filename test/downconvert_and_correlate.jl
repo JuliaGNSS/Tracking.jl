@@ -1,6 +1,6 @@
 module DownconvertAndCorrelateTest
 
-using Test: @test, @testset, @inferred
+using Test: @test, @testset, @inferred, @test_throws
 using Unitful: Hz
 using GNSSSignals: GPSL1CA, gen_code, get_chip_rate, get_chip_rate_to_center_frequency_ratio
 import Tracking
@@ -25,7 +25,24 @@ using TrackingLoops:
     # Scratch grows lazily, so default construction needs no setup.
     @test Tracking._threading(CPUDownconvertAndCorrelator()) isa Tracking._SerialLoop
     @test Tracking._threading(CPUDownconvertAndCorrelator(; threaded = true)) isa
-          Tracking._BatchLoop
+          Tracking._ThreadedLoop
+end
+
+# The threaded loops' task runner spawns its tasks at any thread count (with one
+# thread they run when the caller waits), so this holds on CI's single thread too.
+@testset "task runner runs every task once and rethrows a task's error as is" begin
+    for ntasks = 1:5
+        runs = zeros(Int, ntasks)
+        Tracking._foreach_task(k -> (runs[k] += 1), ntasks)
+        @test runs == ones(Int, ntasks)
+    end
+    Tracking._foreach_task(k -> error("no task to run"), 0)
+    for bad in (1, 2, 3)
+        @test_throws ArgumentError Tracking._foreach_task(
+            k -> k == bad && throw(ArgumentError("task $k")),
+            3,
+        )
+    end
 end
 
 @testset "Downconvert and correlate (threaded = $threaded)" for threaded in (false, true)

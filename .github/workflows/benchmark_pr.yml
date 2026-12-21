@@ -14,8 +14,8 @@ name: Benchmark this PR
 # `--exeflags="-t auto"` is load-bearing, not a tuning knob. `benchpkg` spawns the benchmark
 # process as `julia --project=... --startup-file=no $exeflags`, and its `--exeflags` defaults
 # to *none* — so without this the benchmarks run with Julia's default of ONE thread, and
-# every `– threaded` entry in the suite silently measures the serial path: the Polyester
-# `@batch` in `_dc_group_loop!` runs its loop inline on the calling thread, so the threaded
+# every `– threaded` entry in the suite silently measures the serial path: with one thread
+# `_dc_group_loop!` runs its loop inline on the calling task, so the threaded
 # backends and their vs-Float32 speedup rows compare two serial runs. `auto` rather than a
 # fixed count because the two runners differ (ubuntu-latest 4 vCPU, macos-15 3 cores) while
 # the base and head revisions of one PR always run on the same runner, so the comparison

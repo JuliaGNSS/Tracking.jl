@@ -8,7 +8,6 @@ using SinCosLUT
 using StaticArrays
 using Dictionaries
 using Accessors
-using Polyester
 
 # The device-independent loop core (post-correlation processing, discriminators,
 # bit synchronization, C/N₀ and noise estimation, loop filters, the tracking

@@ -365,7 +365,7 @@ end
 
 @testset "the serial and threaded loops measure bit-identically" begin
     # One work item is the sole writer of its window and RNG, so the seeded draws
-    # match and the windows agree bit for bit; catches shared state in `@batch`.
+    # match and the windows agree bit for bit; catches shared state in the threaded loop.
     samples = ComplexF32.(_sky(45.0; seed = 12))
     densities = map((
         CPUDownconvertAndCorrelator(),

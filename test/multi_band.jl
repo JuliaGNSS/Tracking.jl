@@ -384,8 +384,8 @@ if VERSION >= v"1.11"
     )
         # A runtime loop over a multi-band `SamplesByBand` boxes each `BandSamples`;
         # single-band states never showed it. Two satellites per band, so the bit-wise
-        # backends take their per-band sample-plane pack. Serial, as `@batch` keeps a
-        # residual.
+        # backends take their per-band sample-plane pack. Serial, as the threaded loop
+        # allocates its tasks.
         fs_l1, fs_l5 = 4e6Hz, 25e6Hz
         prns = (1, 5)
         samples_by_band = (
