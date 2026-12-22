@@ -49,10 +49,11 @@ buffers on every call.
 The threaded variant holds one set of scratch buffers per thread, indexed by
 `Threads.threadid()`. It shares each group's satellites among up to `Threads.nthreads()`
 tasks: the calling task is one, and each other task is spawned on the default
-threadpool (`Threads.@spawn`). With one thread or one work item it runs inline and
+threadpool (`Threads.@spawn`); they claim satellites from a shared counter, so the caller
+never waits for a thread to wake. With one thread or one work item it runs inline and
 allocates nothing. Otherwise each launch (one per `downconvert_and_correlate!` call, so
-one per code period inside `track!`) allocates ~336 B per spawned task, bounded by the
-thread count and independent of the input buffer size, and costs ~2 µs for three tasks.
+one per code period inside `track!`) allocates ~336 B per spawned task and ~96 B for the
+counter, bounded by the thread count and independent of the input buffer size.
 Measuring a noise density adds work items (the noise despreads ride the loop as extra
 items behind one pointer, see `_park_noise_items!`), so a single-satellite state then
 spawns a task too; in exchange the despread usually costs a fraction of its ~1.75 µs
@@ -1057,50 +1058,86 @@ struct _SerialLoop end
 struct _ThreadedLoop end
 
 # A backend holding one scratch set per thread (`threaded = true`) runs its loops as
-# tasks (`_foreach_task`).
+# tasks (`_foreach_item`).
 @inline _threading(dc::AbstractDownconvertAndCorrelator) = _threading_of(dc.buffers)
 @inline _threading_of(::Vector) = _ThreadedLoop()
 @inline _threading_of(_) = _SerialLoop()
 
-# Run `f(k)` for each task index `k` in `1:ntasks` in parallel: tasks 2…ntasks spawned on
-# the default threadpool, task 1 the calling task, which then waits for the others. With
-# `ntasks == 1` it runs inline and allocates nothing.
+# Run `f(i)` for each item `i` in `1:nitems`, on the calling task and up to
+# `ntasks - 1` tasks spawned on the default threadpool. The tasks claim items from a
+# shared counter, so the caller starts at once and a task whose thread wakes late finds
+# the items taken and returns: a launch never waits for a thread to wake, only for the
+# items already claimed. With `ntasks <= 1` it runs inline and allocates nothing.
 #
 # Julia's scheduler, not Polyester's `@batch`: `@batch` hands work to tasks pinned to
 # threads 2…N, which spin ~15 ms after each job, without a GC safepoint, before they
 # sleep. Called every few ms, as in a receiver, they never sleep. Every stop-the-world
 # GC then waits for their spin to run out, and the application's own tasks are left
-# one thread (#278). A spawned task costs a few hundred bytes and a few µs per launch.
+# one thread (#278). A spawned task costs a few hundred bytes per launch.
 #
 # Per-thread scratch (`_this_thread`) stays sound: `f` never yields, so nothing
 # else runs on its thread until it is done.
-@inline function _foreach_task(f::F, ntasks::Int) where {F}
-    ntasks == 1 && return (f(1); nothing)
-    ntasks > 1 && _spawn_tasks(f, 2, ntasks)
-    return nothing
-end
-
-# Spawns task `k` and recurses, so no vector of tasks is needed; past the last
-# spawn the caller runs `f(1)`. Every task is waited for, even if one throws.
-function _spawn_tasks(f::F, k::Int, ntasks::Int) where {F}
-    t = Threads.@spawn f(k)
-    try
-        k < ntasks ? _spawn_tasks(f, k + 1, ntasks) : f(1)
-    finally
-        _wait_task(t)
+@inline function _foreach_item(f::F, nitems::Int, ntasks::Int) where {F}
+    if ntasks <= 1
+        for i = 1:nitems
+            f(i)
+        end
+        return nothing
     end
+    claims = _ItemClaims()
+    for _ = 2:ntasks
+        Threads.@spawn _claim_items!(f, claims, nitems)
+    end
+    _claim_items!(f, claims, nitems)
+    _await_items(claims, nitems)
+    claims.failed[] == 0 || throw(claims.err[])
     return nothing
 end
 
-# Wait for a spawned task and rethrow what it threw as is, not wrapped in a
-# `TaskFailedException`: a kernel's `ArgumentError` (e.g. the bit-wise backends'
-# modulation gate) reaches the caller as it does from the serial loop.
-@noinline function _wait_task(t::Task)
-    try
-        wait(t)
-    catch e
-        e isa TaskFailedException && throw(e.task.exception)
-        rethrow()
+# One per launch, so a late task of one launch can never claim the next one's items.
+struct _ItemClaims
+    next::Threads.Atomic{Int}
+    done::Threads.Atomic{Int}
+    failed::Threads.Atomic{Int}
+    err::Base.RefValue{Any}
+end
+_ItemClaims() = _ItemClaims(
+    Threads.Atomic{Int}(0),
+    Threads.Atomic{Int}(0),
+    Threads.Atomic{Int}(0),
+    Ref{Any}(nothing),
+)
+
+# Claims and runs items until none are left. The first item error is kept and
+# rethrown as is by the caller, as from the serial loop (e.g. the bit-wise backends'
+# modulation gate); the spawned tasks are never waited for, so never fail. The error
+# is stored before `done` counts its item, so the caller sees it once all are done.
+function _claim_items!(f::F, claims::_ItemClaims, nitems::Int) where {F}
+    while true
+        i = Threads.atomic_add!(claims.next, 1) + 1
+        i > nitems && return nothing
+        try
+            f(i)
+        catch e
+            Threads.atomic_cas!(claims.failed, 0, 1) == 0 && (claims.err[] = e)
+        finally
+            Threads.atomic_add!(claims.done, 1)
+        end
+    end
+end
+
+# Wait for the items other tasks have claimed, each already running on its thread: a
+# short spin that lets the GC in, then yields.
+@noinline function _await_items(claims::_ItemClaims, nitems::Int)
+    spins = 0
+    while claims.done[] < nitems
+        GC.safepoint()
+        if spins < 4096
+            spins += 1
+            ccall(:jl_cpu_pause, Cvoid, ())
+        else
+            yield()
+        end
     end
     return nothing
 end
@@ -1133,8 +1170,7 @@ end
 # One costs about what a satellite's correlation does, and nearly nothing in wall
 # time where the satellites leave a thread idle. Thread-safe as each item is the only
 # writer of its estimator's window and RNG (so seeded runs stay reproducible), and
-# replica scratch is per thread. Task `k` takes items `k, k + ntasks, …`, so
-# satellites of one signal, which sit next to each other, spread over the tasks.
+# replica scratch is per thread.
 @inline function _dc_group_loop!(
     ::_ThreadedLoop,
     dc,
@@ -1145,15 +1181,11 @@ end
 )
     n = length(vals)
     num_items = n + n_noise
-    ntasks = min(Threads.nthreads(), num_items)
-    _foreach_task(ntasks) do k
-        for i = k:ntasks:num_items
-            if i <= n
-                @inbounds vals[i] =
-                    _update_tracked_sat_correlator_bank(vals[i], dc, args...)
-            else
-                _run_noise_item!(i - n, noise_items, dc)
-            end
+    _foreach_item(num_items, min(Threads.nthreads(), num_items)) do i
+        if i <= n
+            @inbounds vals[i] = _update_tracked_sat_correlator_bank(vals[i], dc, args...)
+        else
+            _run_noise_item!(i - n, noise_items, dc)
         end
     end
     return nothing

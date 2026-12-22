@@ -28,20 +28,22 @@ using TrackingLoops:
           Tracking._ThreadedLoop
 end
 
-# The threaded loops' task runner spawns its tasks at any thread count (with one
-# thread they run when the caller waits), so this holds on CI's single thread too.
-@testset "task runner runs every task once and rethrows a task's error as is" begin
-    for ntasks = 1:5
-        runs = zeros(Int, ntasks)
-        Tracking._foreach_task(k -> (runs[k] += 1), ntasks)
-        @test runs == ones(Int, ntasks)
+# The threaded loops' item runner spawns its tasks at any thread count (with one
+# thread the caller claims every item itself), so this holds on CI's single thread too.
+@testset "item runner runs every item once and rethrows an item's error as is" begin
+    for ntasks = 1:4, nitems = 0:9
+        runs = zeros(Int, nitems)
+        Tracking._foreach_item(i -> (runs[i] += 1), nitems, ntasks)
+        @test runs == ones(Int, nitems)
     end
-    Tracking._foreach_task(k -> error("no task to run"), 0)
-    for bad in (1, 2, 3)
-        @test_throws ArgumentError Tracking._foreach_task(
-            k -> k == bad && throw(ArgumentError("task $k")),
-            3,
+    for ntasks = 1:3, bad in (1, 2, 5)
+        runs = zeros(Int, 5)
+        @test_throws ArgumentError Tracking._foreach_item(
+            i -> (runs[i] += 1; i == bad && throw(ArgumentError("item $i"))),
+            5,
+            ntasks,
         )
+        ntasks > 1 && @test runs == ones(Int, 5)
     end
 end
 

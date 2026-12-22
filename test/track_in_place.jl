@@ -236,10 +236,13 @@ end
             )
         end
 
+        # A launch does not wait for its spawned tasks, so a late one can start inside
+        # the next measurement and add a few dozen bytes: compare the least of several.
+        least_dc(dc, state) =
+            minimum(measure_dc!(dc, samples, state, sampling_frequency) for _ = 1:5)
         num_tasks = max(min(Threads.nthreads(), 3) - 1, 1)
-        @test measure_dc!(noise_dc, samples, noise_state, sampling_frequency) <=
-              measure_dc!(plain_dc, samples, plain_state, sampling_frequency) +
-              16 * num_tasks
+        @test least_dc(noise_dc, noise_state) <=
+              least_dc(plain_dc, plain_state) + 16 * num_tasks
 
         # The box is provisioned once and survives the copies `track` and
         # `track!` make.

@@ -468,8 +468,9 @@ function _tb_pack_band!(
     full = fld(num_samples, 64)
     if threaded && M * full >= _TB_BAND_PAR_MIN
         ntasks = min(Threads.nthreads(), cld(M * full, _TB_BAND_PAR_MIN))
-        prm = (; per = cld(full, ntasks), full, M, stride, num_rows, moff, mlim)
-        _foreach_task(ntasks) do k
+        nblocks = min(4 * ntasks, cld(M * full, _TB_BAND_PAR_MIN))
+        prm = (; per = cld(full, nblocks), full, M, stride, num_rows, moff, mlim)
+        _foreach_item(nblocks, ntasks) do k
             wlo = (k - 1) * prm.per
             whi = min(k * prm.per, prm.full) - 1
             for j = 1:prm.M
