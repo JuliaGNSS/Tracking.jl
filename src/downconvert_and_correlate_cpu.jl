@@ -784,10 +784,10 @@ end
 # any kernel, and parked behind one pointer for the threaded loop's closure (see
 # `_park_noise_items!`).
 #
-# Walked by tuple recursion, as estimator types differ per signal and a runtime loop
-# would allocate. Only type-domain decisions are made here (a signal no group tracks,
-# a band without samples), so the tuple's length depends on types alone; an
-# out-of-range span is left to `update_noise!`'s `num_samples > 0` guard.
+# Unrolled, as estimator types differ per signal and a runtime loop would allocate.
+# Only type-domain decisions are made here (a signal no group tracks, a band without
+# samples), so the tuple's length depends on types alone; an out-of-range span is left
+# to `update_noise!`'s `num_samples > 0` guard.
 @inline function _noise_items(
     dc::AbstractDownconvertAndCorrelator,
     track_state::TrackState,
@@ -799,8 +799,7 @@ end
     _park_noise_items!(
         track_state.noise_descriptor,
         _noise_items_walk(
-            Val(keys(noise_estimators)),
-            Tuple(noise_estimators),
+            noise_estimators,
             dc,
             track_state.groups,
             samples_by_band,
@@ -849,44 +848,33 @@ end
 # or the box the descriptors are parked in.
 const _NoiseWork = Union{Tuple{},Base.RefValue{<:Tuple}}
 
-@inline _noise_items_walk(
-    ::Val{()},
-    ::Tuple{},
-    ::AbstractDownconvertAndCorrelator,
-    ::SignalGroups,
-    ::SamplesByBand,
-    ::Int,
-    _,
-) = ()
-@inline function _noise_items_walk(
-    ::Val{K},
-    estimators::Tuple,
+# Unrolled over the estimators; a recursion passing the groups along exceeds inference's
+# limits from three groups on and boxes them.
+@generated function _noise_items_walk(
+    estimators::NamedTuple{K},
     dc::AbstractDownconvertAndCorrelator,
     groups::SignalGroups,
     samples_by_band::SamplesByBand,
     nco_update_index::Int,
     nco_update_interval,
 ) where {K}
-    (
-        _noise_item(
-            first(estimators),
-            Val(first(K)),
-            dc,
-            groups,
-            samples_by_band,
-            nco_update_index,
-            nco_update_interval,
-        )...,
-        _noise_items_walk(
-            Val(Base.tail(K)),
-            Base.tail(estimators),
-            dc,
-            groups,
-            samples_by_band,
-            nco_update_index,
-            nco_update_interval,
-        )...,
-    )
+    items = map(eachindex(K)) do i
+        :(
+            _noise_item(
+                estimators[$i],
+                Val($(QuoteNode(K[i]))),
+                dc,
+                groups,
+                samples_by_band,
+                nco_update_index,
+                nco_update_interval,
+            )...
+        )
+    end
+    quote
+        $(Expr(:meta, :inline))
+        ($(items...),)
+    end
 end
 
 # One signal's descriptor as a 0- or 1-tuple, keeping "nothing to measure" in the

@@ -295,10 +295,7 @@ end
 end
 
 # `Set(a) == Set(b)` without allocating, for short tuples.
-@inline function _tuple_sets_equal(a::Tuple, b::Tuple)
-    length(a) == length(b) || return false
-    all(x -> x in b, a) && all(y -> y in a, b)
-end
+@inline _tuple_sets_equal(a::Tuple, b::Tuple) = all(x -> x in b, a) && all(y -> y in a, b)
 
 # The bands' samples must match the band keys and antenna shapes and have exactly equal
 # durations.
@@ -306,9 +303,12 @@ end
     track_state::TrackState,
     samples_by_band::SamplesByBand,
 )
-    expected_keys = get_band_ids(track_state)
+    # One band id per group, by `map`, which unrolls: `get_band_ids`' recursion exceeds
+    # inference's limits with several groups and allocates.
+    group_bands = map(g -> get_band_id(g.band), Tuple(track_state.groups))
     got_keys = keys(samples_by_band)
-    if !_tuple_sets_equal(expected_keys, got_keys)
+    if !_tuple_sets_equal(group_bands, got_keys)
+        expected_keys = get_band_ids(track_state)
         throw(
             ArgumentError(
                 string(
