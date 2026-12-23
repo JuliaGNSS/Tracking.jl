@@ -2,9 +2,12 @@ module MultiBandTest
 
 using Test: @test, @testset, @inferred, @test_throws
 using GNSSSignals: CBOC
+using Random: Xoshiro
 using Unitful: Hz, ms
 using GNSSSignals:
     GPSL1CA,
+    GPSL1C_D,
+    GPSL1C_P,
     GPSL5I,
     GalileoE1B,
     GalileoE5aI,
@@ -427,6 +430,79 @@ if VERSION >= v"1.11"
         end
         dc = B(; threaded = false)
         @test measure_track!(samples_by_band, ts, dc) == 0
+    end
+end
+
+# Four signals on two bands, three satellites each.
+function _four_group_state()
+    signals = (
+        gps_l1ca = (GPSL1CA(),),
+        gps_l1c = (GPSL1C_D(),),
+        gps_l5 = (GPSL5I(),),
+        galileo_e5a = (GalileoE5aI(),),
+    )
+    ts = TrackState(; signals)
+    for group_key in keys(signals), prn = 1:3
+        ts = add_satellite!(
+            ts;
+            prn,
+            group_key,
+            code_phase = 100.0prn,
+            carrier_doppler = 300.0Hz,
+        )
+    end
+    ts
+end
+
+_noise_samples(rng, n) = Complex{Int16}.(rand(rng, -900:900, n), rand(rng, -900:900, n))
+
+if VERSION >= v"1.11"
+    @testset "track! over four groups with $(nameof(B)) is allocation-free in steady state" for B in
+                                                                                                (
+        CPUDownconvertAndCorrelator,
+        OneBitDownconvertAndCorrelator,
+        TwoBitDownconvertAndCorrelator,
+    )
+        # A recursion over the groups exceeds inference's limits from three groups on.
+        rng = Xoshiro(1)
+        samples_by_band = (
+            L1 = BandSamples(_noise_samples(rng, 25_000), 25e6Hz),
+            L5 = BandSamples(_noise_samples(rng, 25_000), 25e6Hz),
+        )
+        @test measure_track!(samples_by_band, _four_group_state(), B(; threaded = false)) ==
+              0
+    end
+end
+
+# The bare buffer and `BandSamples` forms look up the state's one band.
+function measure_single_band_track!(samples, track_state, dc)
+    sampling_frequency = 25e6Hz
+    track_buffer!() =
+        track!(samples, track_state, sampling_frequency; downconvert_and_correlator = dc)
+    track_band_samples!() = track!(
+        BandSamples(samples, sampling_frequency),
+        track_state;
+        downconvert_and_correlator = dc,
+    )
+    track_buffer!(), track_band_samples!()
+    @allocated(track_buffer!()), @allocated(track_band_samples!())
+end
+
+if VERSION >= v"1.11"
+    @testset "single-band track! over four groups is allocation-free in steady state" begin
+        signals = (
+            gps_l1ca = (GPSL1CA(),),
+            gps_l1c = (GPSL1C_D(),),
+            gps_l1c_p = (GPSL1C_P(),),
+            gps_l1ca_and_l1c = (GPSL1CA(), GPSL1C_D()),
+        )
+        ts = TrackState(; signals)
+        for group_key in keys(signals)
+            ts = add_satellite!(ts; prn = 1, group_key, carrier_doppler = 300.0Hz)
+        end
+        samples = _noise_samples(Xoshiro(1), 25_000)
+        @test measure_single_band_track!(samples, ts, CPUDownconvertAndCorrelator()) ==
+              (0, 0)
     end
 end
 

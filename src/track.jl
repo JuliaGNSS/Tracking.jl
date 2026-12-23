@@ -274,16 +274,20 @@ function _validate_nco_update_interval(nco_update_interval, samples_by_band::Sam
     nothing
 end
 
+# Each group's band id, so a band repeats for every group on it. Its `map` unrolls, while
+# `get_band_ids`' recursion exceeds inference's limits from three groups on and allocates.
+@inline _band_id_per_group(track_state::TrackState) =
+    map(group -> get_band_id(group.band), Tuple(track_state.groups))
+
 # The one band of a single-band state, for the bare-buffer `track` entry points.
 @inline function _single_band(track_state::TrackState)
-    keys_tuple = get_band_ids(track_state)
-    if length(keys_tuple) != 1
+    if !allequal(_band_id_per_group(track_state))
         throw(
             ArgumentError(
                 string(
                     "Bare-buffer `track`/`track!` requires a single-band TrackState, ",
                     "but this TrackState spans bands ",
-                    keys_tuple,
+                    get_band_ids(track_state),
                     ". Pass a NamedTuple of `BandSamples` instead, ",
                     "one per band.",
                 ),
@@ -294,10 +298,7 @@ end
 end
 
 # `Set(a) == Set(b)` without allocating, for short tuples.
-@inline function _tuple_sets_equal(a::Tuple, b::Tuple)
-    length(a) == length(b) || return false
-    all(x -> x in b, a) && all(y -> y in a, b)
-end
+@inline _tuple_sets_equal(a::Tuple, b::Tuple) = all(x -> x in b, a) && all(y -> y in a, b)
 
 # The bands' samples must match the band keys and antenna shapes and have exactly equal
 # durations.
@@ -305,15 +306,14 @@ end
     track_state::TrackState,
     samples_by_band::SamplesByBand,
 )
-    expected_keys = get_band_ids(track_state)
     got_keys = keys(samples_by_band)
-    if !_tuple_sets_equal(expected_keys, got_keys)
+    if !_tuple_sets_equal(_band_id_per_group(track_state), got_keys)
         throw(
             ArgumentError(
                 string(
                     "BandSamples keys do not match the TrackState's band set. ",
                     "Expected: ",
-                    expected_keys,
+                    get_band_ids(track_state),
                     ". Got: ",
                     got_keys,
                     ".",
