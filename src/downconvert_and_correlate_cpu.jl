@@ -47,7 +47,7 @@ pass it via the `downconvert_and_correlator` keyword; the default rebuilds the
 buffers on every call.
 
 The threaded variant holds one set of scratch buffers per thread, indexed by
-`Threads.threadid()`. It shares each group's satellites among up to `Threads.nthreads()`
+`Threads.threadid()`. It shares all groups' satellites among up to `Threads.nthreads()`
 tasks: the calling task is one, and each other task is spawned on the default
 threadpool (`Threads.@spawn`); they claim satellites from a shared counter, so the caller
 never waits for a thread to wake. With one thread or one work item it runs inline and
@@ -624,7 +624,7 @@ end
 $(SIGNATURES)
 
 Downconvert and correlate all available satellites, for every backend (a backend
-customises `_despread_one_signal!`, `_dc_one_group!`, `_check_sample_type` and
+customises `_despread_one_signal!`, `_group_backend`, `_check_sample_type` and
 `_threading`). Returns a new `TrackState` whose slot *values* are detached from the
 input but whose key set (`Indices`) is *shared* with it, which saves copying the hash
 table on every `track` iteration; `track` detaches the keys once. Do not
@@ -740,13 +740,96 @@ function downconvert_and_correlate!(
     return track_state
 end
 
+# Threading strategy for the satellite loops, declared per backend via `_threading`.
+struct _SerialLoop end
+struct _ThreadedLoop end
+
 # Walk the groups, handing the span's noise work to the first. The items carry
 # their own band samples and signal; they only ride that group's loop, so on a
 # threaded backend the despread runs alongside the satellite correlations. Handing
 # them to one group (not every `_dc_one_group!`) despreads each signal exactly once
 # however the satellites are grouped. A state with no groups has no noise estimators.
-@inline _dc_groups!(::Tuple{}, args::Vararg{Any,7}) = nothing
+#
+# A threaded backend runs all groups' items in one launch instead: a launch per group
+# would wait for its last item once per signal, and keep Julia's idle threads spinning
+# between the many short launches.
+@inline _dc_groups!(groups::Tuple, noise_items, n_noise::Int, dc, args::Vararg{Any,4}) =
+    _dc_groups!(_threading(dc), groups, noise_items, n_noise, dc, args...)
+
 @inline function _dc_groups!(
+    ::_ThreadedLoop,
+    groups::Tuple,
+    noise_items,
+    n_noise::Int,
+    dc,
+    args::Vararg{Any,4},
+)
+    num_items = _num_satellites(groups) + n_noise
+    ntasks = min(Threads.nthreads(), num_items)
+    ntasks <= 1 &&
+        return _dc_groups!(_SerialLoop(), groups, noise_items, n_noise, dc, args...)
+    # One pointer for the spawned tasks' closures, which would each copy the tuple.
+    work = Ref(_group_work(groups, dc, args...))
+    _foreach_item(num_items, ntasks) do i
+        _run_item!(i, work[], noise_items, dc)
+    end
+    return nothing
+end
+
+@inline _num_satellites(groups::Tuple) =
+    sum(map(g -> length(g.satellites.values), groups); init = 0)
+
+# Per group, its satellites, the backend it runs on and its loop's arguments, resolved
+# on the calling task; `nothing`, by type, for a group on a band without samples.
+@inline _group_work(groups::Tuple, dc, args::Vararg{Any,4}) =
+    map(g -> _one_group_work(g, dc, args...), groups)
+@inline function _one_group_work(
+    g::SignalGroup,
+    dc,
+    samples_by_band,
+    nco_update_index,
+    nco_update_interval,
+    stop_before_partial,
+)
+    vals = g.satellites.values
+    band_id = get_band_id(g.band)
+    if !haskey(samples_by_band, band_id)
+        isempty(vals) || samples_by_band[band_id]    # throws, as from the serial loop
+        return nothing
+    end
+    band_samples = samples_by_band[band_id]
+    isempty(vals) || _check_sample_type(dc, band_samples)
+    (
+        vals,
+        _group_backend(dc, vals, band_id, band_samples),
+        _group_loop_args(
+            band_samples,
+            nco_update_index,
+            nco_update_interval,
+            stop_before_partial,
+        ),
+    )
+end
+
+# Run item `i` of the groups' satellites followed by the noise despreads: an unrolled
+# walk, as the groups' types differ. Each item is the only writer of its satellite
+# slot, or of its noise estimator's window and RNG (so seeded runs stay reproducible),
+# and replica scratch is per thread.
+@inline _run_item!(i::Int, ::Tuple{}, noise_items, dc) =
+    _run_noise_item!(i, noise_items, dc)
+@inline _run_item!(i::Int, work::Tuple{Nothing,Vararg{Any}}, noise_items, dc) =
+    _run_item!(i, Base.tail(work), noise_items, dc)
+@inline function _run_item!(i::Int, work::Tuple, noise_items, dc)
+    vals, group_dc, args = first(work)
+    n = length(vals)
+    i > n && return _run_item!(i - n, Base.tail(work), noise_items, dc)
+    @inbounds vals[i] = _update_tracked_sat_correlator_bank(vals[i], group_dc, args...)
+    return nothing
+end
+
+@inline _dc_groups!(::_SerialLoop, ::Tuple{}, args::Vararg{Any,7}) = nothing
+@inline function _dc_groups!(
+    ::_SerialLoop,
     groups::Tuple{SignalGroup,Vararg{SignalGroup}},
     noise_items,
     n_noise::Int,
@@ -767,6 +850,7 @@ end
         n_noise,
     )
     _dc_groups!(
+        _SerialLoop(),
         Base.tail(groups),
         (),
         0,
@@ -896,7 +980,7 @@ end
     # The samples are per band; only the despreading code is per signal. A band
     # without samples in this call measures nothing (a multi-band state may be
     # advanced one band at a time); a group with satellites there still throws in
-    # `_dc_one_group!`.
+    # `_one_group_work` or `_dc_one_group!`.
     found_band_samples =
         _band_samples_if_present(samples_by_band, Val(_signal_band_id(typeof(signal))))
     isempty(found_band_samples) && return ()
@@ -1003,9 +1087,9 @@ end
 # non-`Complex{Int16}` buffers with an `ArgumentError`.
 @inline _check_sample_type(::AbstractDownconvertAndCorrelator, band_samples) = nothing
 
-# Per-group body shared by every backend. `noise_items` / `n_noise` are the span's
-# noise despreads, non-empty for one group (see `_dc_groups!`); they carry their own
-# band samples, and an empty group still runs to carry them.
+# Per-group body of the serial loop, the noise despreads first. `noise_items` /
+# `n_noise` are the span's noise despreads, non-empty for one group (see `_dc_groups!`);
+# they carry their own band samples, and an empty group still runs to carry them.
 @inline function _dc_one_group!(
     g::SignalGroup,
     dc::AbstractDownconvertAndCorrelator,
@@ -1020,30 +1104,46 @@ end
     isempty(vals) && n_noise == 0 && return nothing
     band_samples = samples_by_band[get_band_id(g.band)]
     _check_sample_type(dc, band_samples)
-    num_buffer_samples = get_num_samples(band_samples)
-    nco_update_sample_range = _nco_update_sample_range(
-        nco_update_interval,
+    group_dc = _group_backend(dc, vals, get_band_id(g.band), band_samples)
+    args = _group_loop_args(
+        band_samples,
         nco_update_index,
-        band_samples.sampling_frequency,
-        num_buffer_samples,
+        nco_update_interval,
+        stop_before_partial,
     )
-    _dc_group_loop!(
-        dc,
-        vals,
-        noise_items,
-        n_noise,
+    n_noise > 0 && _run_noise_items!(noise_items, dc)
+    @inbounds for i in eachindex(vals)
+        vals[i] = _update_tracked_sat_correlator_bank(vals[i], group_dc, args...)
+    end
+    return nothing
+end
+
+# The backend a group's satellites run on, prepared before its loop: the bit-wise
+# backends pack the band's sample planes and return themselves reading those.
+@inline _group_backend(dc::AbstractDownconvertAndCorrelator, vals, band_id, band_samples) =
+    dc
+
+@inline function _group_loop_args(
+    band_samples,
+    nco_update_index,
+    nco_update_interval,
+    stop_before_partial,
+)
+    num_buffer_samples = get_num_samples(band_samples)
+    (
         band_samples.samples,
         num_buffer_samples,
-        nco_update_sample_range,
+        _nco_update_sample_range(
+            nco_update_interval,
+            nco_update_index,
+            band_samples.sampling_frequency,
+            num_buffer_samples,
+        ),
         band_samples.sampling_frequency,
         band_samples.intermediate_frequency,
         stop_before_partial,
     )
 end
-
-# Threading strategy for the group loop, declared per backend via `_threading`.
-struct _SerialLoop end
-struct _ThreadedLoop end
 
 # A backend holding one scratch set per thread (`threaded = true`) runs its loops as
 # tasks (`_foreach_item`).
@@ -1125,55 +1225,6 @@ end
             ccall(:jl_cpu_pause, Cvoid, ())
         else
             yield()
-        end
-    end
-    return nothing
-end
-
-@inline _dc_group_loop!(
-    dc::AbstractDownconvertAndCorrelator,
-    vals,
-    noise_items,
-    n_noise::Int,
-    args::Vararg{Any,6},
-) = _dc_group_loop!(_threading(dc), dc, vals, noise_items, n_noise, args...)
-
-# Serial: the noise despreads run first.
-@inline function _dc_group_loop!(
-    ::_SerialLoop,
-    dc,
-    vals,
-    noise_items,
-    n_noise::Int,
-    args::Vararg{Any,6},
-)
-    n_noise > 0 && _run_noise_items!(noise_items, dc)
-    @inbounds for i in eachindex(vals)
-        vals[i] = _update_tracked_sat_correlator_bank(vals[i], dc, args...)
-    end
-    return nothing
-end
-
-# Threaded: the noise despreads are extra items at the end of the satellites' range.
-# One costs about what a satellite's correlation does, and nearly nothing in wall
-# time where the satellites leave a thread idle. Thread-safe as each item is the only
-# writer of its estimator's window and RNG (so seeded runs stay reproducible), and
-# replica scratch is per thread.
-@inline function _dc_group_loop!(
-    ::_ThreadedLoop,
-    dc,
-    vals,
-    noise_items,
-    n_noise::Int,
-    args::Vararg{Any,6},
-)
-    n = length(vals)
-    num_items = n + n_noise
-    _foreach_item(num_items, min(Threads.nthreads(), num_items)) do i
-        if i <= n
-            @inbounds vals[i] = _update_tracked_sat_correlator_bank(vals[i], dc, args...)
-        else
-            _run_noise_item!(i - n, noise_items, dc)
         end
     end
     return nothing

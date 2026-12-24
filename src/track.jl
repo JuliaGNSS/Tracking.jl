@@ -86,11 +86,11 @@ In-place version of [`track`](@ref): overwrites the satellite slots of
 `track_state` and returns it.
 
 After one warmup call the single-threaded path is allocation-free. The threaded one
-(`threaded = true`, the default here) shares a group's satellites among tasks and spawns
-one per extra thread, about 336 B each plus ~96 B for the shared item counter, at most
-`Threads.nthreads() - 1` tasks per group per correlate pass (one per `nco_update_interval` span, so it scales with the buffer
-length), when running on more than one thread with more than one work item in the
-group (the noise despreads count, riding the first group); see
+(`threaded = true`, the default here) shares the satellites of all groups among tasks.
+With more than one thread and more than one work item (the noise despreads count), each
+correlate pass spawns up to `Threads.nthreads() - 1` tasks, about 336 B each, plus a few
+hundred bytes shared by them; there is one pass per `nco_update_interval` span, so this
+scales with the buffer length. See
 [`CPUDownconvertAndCorrelator`](@ref).
 
 For real-time loops, **construct the backend once outside the loop**:
