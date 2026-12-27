@@ -13,10 +13,6 @@ noise density (see
 [`requires_noise_density`](@extref TrackingLoops.requires_noise_density-Tuple{Type{<:TrackingLoops.AbstractCN0Estimator}}))
 get one, so the others pay nothing. They average **in place**.
 
-`noise_descriptor` is per-call **scratch**: a heap cell where the correlate step
-parks the NCO update span's noise descriptors, so a threaded backend reaches them through one
-pointer (see `_park_noise_items!`). Every derived `TrackState` shares it.
-
 `sample_index_offsets` counts, per band (keyed by `get_band_id`), the samples earlier
 [`track!`](@ref) calls consumed: the origin of the current samples on a sample grid
 that runs on across calls. [`step_tracking_loops!`](@ref) adds it to an integration's
@@ -35,12 +31,9 @@ struct TrackState{G<:SignalGroups,TL<:AbstractTrackingLoop,NE<:NoiseDensityEstim
     groups::G
     tracking_loop::TL
     noise_estimators::NE
-    noise_descriptor::Base.RefValue{Any}
     sample_index_offsets::Dict{Symbol,Int}
 end
 
-# A fresh state gets an empty descriptor cell; derived states pass theirs on
-# (allocation-free steady state).
 TrackState(
     groups::SignalGroups,
     tracking_loop::AbstractTrackingLoop,
@@ -50,7 +43,6 @@ TrackState(
     groups,
     tracking_loop,
     noise_estimators,
-    Base.RefValue{Any}(nothing),
     _initial_sample_index_offsets(groups, sample_index_offsets),
 )
 
@@ -443,7 +435,6 @@ function TrackState(
         isnothing(groups) ? track_state.groups : groups,
         isnothing(tracking_loop) ? track_state.tracking_loop : tracking_loop,
         isnothing(noise_estimators) ? track_state.noise_estimators : noise_estimators,
-        track_state.noise_descriptor,
         isnothing(sample_index_offsets) ? track_state.sample_index_offsets :
         sample_index_offsets,
     )
@@ -586,7 +577,6 @@ function merge_sats(
         new_groups,
         new_tracking_loop,
         track_state.noise_estimators,
-        track_state.noise_descriptor,
         copy(track_state.sample_index_offsets),
     )
 end
@@ -664,7 +654,6 @@ function add_satellite!(
         track_state.groups,
         new_tracking_loop,
         track_state.noise_estimators,
-        track_state.noise_descriptor,
         track_state.sample_index_offsets,
     )
 end
@@ -762,7 +751,6 @@ function add_satellite(
         new_groups,
         new_tracking_loop,
         track_state.noise_estimators,
-        track_state.noise_descriptor,
         copy(track_state.sample_index_offsets),
     )
 end
@@ -823,7 +811,6 @@ function remove_satellite(
         new_groups,
         track_state.tracking_loop,
         track_state.noise_estimators,
-        track_state.noise_descriptor,
         copy(track_state.sample_index_offsets),
     )
 end

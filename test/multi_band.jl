@@ -26,6 +26,7 @@ using Tracking:
     track,
     track!,
     add_satellite!,
+    downconvert_and_correlate!,
     get_band_ids,
     get_carrier_doppler,
     get_code_phase,
@@ -387,8 +388,8 @@ if VERSION >= v"1.11"
     )
         # A runtime loop over a multi-band `SamplesByBand` boxes each `BandSamples`;
         # single-band states never showed it. Two satellites per band, so the bit-wise
-        # backends take their per-band sample-plane pack. Serial, as `@batch` keeps a
-        # residual.
+        # backends take their per-band sample-plane pack. Serial, as the threaded loop
+        # allocates its tasks.
         fs_l1, fs_l5 = 4e6Hz, 25e6Hz
         prns = (1, 5)
         samples_by_band = (
@@ -503,6 +504,46 @@ if VERSION >= v"1.11"
         samples = _noise_samples(Xoshiro(1), 25_000)
         @test measure_single_band_track!(samples, ts, CPUDownconvertAndCorrelator()) ==
               (0, 0)
+    end
+end
+
+# On more than one thread the threaded backend runs all groups' items in one loop.
+@testset "threaded $(nameof(B)) over four groups matches serial bit for bit" for B in (
+    CPUDownconvertAndCorrelator,
+    OneBitDownconvertAndCorrelator,
+    TwoBitDownconvertAndCorrelator,
+)
+    rng = Xoshiro(1)
+    serial, threaded = _four_group_state(), _four_group_state()
+    dc_serial, dc_threaded = B(; threaded = false), B(; threaded = true)
+    for _ = 1:10
+        samples_by_band = (
+            L1 = BandSamples(_noise_samples(rng, 25_000), 25e6Hz),
+            L5 = BandSamples(_noise_samples(rng, 25_000), 25e6Hz),
+        )
+        track!(samples_by_band, serial; downconvert_and_correlator = dc_serial)
+        track!(samples_by_band, threaded; downconvert_and_correlator = dc_threaded)
+    end
+    for group_key in keys(serial.groups), prn = 1:3
+        for get in (get_last_filtered_prompt, get_carrier_doppler, get_code_phase)
+            @test get(threaded, group_key, prn) == get(serial, group_key, prn)
+        end
+    end
+
+    # Samples for one band only: its groups advance, a group with satellites on the
+    # other band throws.
+    only_l1 = (; L1 = BandSamples(_noise_samples(rng, 25_000), 25e6Hz))
+    for dc in (dc_serial, dc_threaded)
+        @test_throws ArgumentError downconvert_and_correlate!(
+            dc,
+            only_l1,
+            _four_group_state(),
+        )
+        ts = TrackState(; signals = (gps_l1 = (GPSL1CA(),), gps_l5 = (GPSL5I(),)))
+        for prn = 1:2
+            ts = add_satellite!(ts; prn, group_key = :gps_l1, carrier_doppler = 300.0Hz)
+        end
+        @test downconvert_and_correlate!(dc, only_l1, ts) === ts
     end
 end
 

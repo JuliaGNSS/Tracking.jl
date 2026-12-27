@@ -38,7 +38,7 @@ Base.elsize(::Type{ScratchView{T}}) where {T} = sizeof(T)
 $(SIGNATURES)
 
 CPU-based implementation of downconversion and correlation, single-threaded or, with
-`threaded = true`, multi-threaded over the satellites (PRNs) of each group. Its scratch
+`threaded = true`, multi-threaded over the satellites (PRNs) of all groups. Its scratch
 buffers grow lazily on first use and are reused thereafter, so a hoisted instance is
 allocation-free per `track!` call in steady state.
 
@@ -47,24 +47,16 @@ pass it via the `downconvert_and_correlator` keyword; the default rebuilds the
 buffers on every call.
 
 The threaded variant holds one set of scratch buffers per thread, indexed by
-`Threads.threadid()` inside `@batch` (which pins each iteration to a thread). With more
-than one thread and more than one work item, each `@batch` launch (one per
-`downconvert_and_correlate!` call, so one per code period inside `track!`) keeps a
-Polyester allocation of ~96 B, bounded per launch and independent of the input
-buffer size. Measuring a noise density keeps it at ~96 B (the noise despreads ride
-the loop as extra items behind one pointer, see `_park_noise_items!`), but a
-single-satellite state then pays it too, as its loop has two items; in exchange the
-despread usually costs a fraction of its ~1.75 µs serial time.
+`Threads.threadid()`. Each correlate pass, one per NCO update span, shares its work items
+among up to `Threads.nthreads()` tasks: the calling task and others spawned on the default
+threadpool (`Threads.@spawn`). An item is one satellite, or one signal's noise despread. The
+tasks claim the items one by one, as their run times differ. A pass allocates a few hundred
+bytes per spawned task, whatever the input buffer size; with one thread or one work item it
+spawns none and allocates nothing.
 
-Polyester copies everything the `@batch` region references into one argument tuple
-per launch. A tuple of only `isbits` members (bare `Array`s qualify, as `PtrArray`s)
-is elided; otherwise it is heap-allocated at its `sizeof`, with immutable structs
-copied by value and mutable objects as one pointer. The non-`isbits` member here is
-the GNSS samples (`GPSL1CA` wraps a `Matrix{Int16}` and a non-`isbits` `SignalLUT`),
-which code-replica generation needs. A prototype that generates from the LUT's bare
-arrays passed as separate arguments measures 0 B/launch at full throughput, but needs
-a GNSSSignals API that does not re-wrap them in a struct; a serial code-gen pre-pass
-also reaches 0 but serializes ~30 % of the work. Neither is worth ~96 B per launch.
+It uses Julia's scheduler rather than a spinning worker pool such as Polyester's `@batch`,
+so that `track!` inside an application with its own tasks and allocations (a receiver)
+neither stalls the GC nor holds threads between calls (#278).
 """
 struct CPUDownconvertAndCorrelator{B<:Union{ScratchBuffers,Vector{ScratchBuffers}}} <:
        AbstractDownconvertAndCorrelator
@@ -77,6 +69,10 @@ CPUDownconvertAndCorrelator(; threaded::Bool = false) =
 # A backend's scratch: one set, or one per thread for a threaded backend.
 _scratch_sets(make, threaded::Bool) =
     threaded ? [make() for _ = 1:Threads.maxthreadid()] : make()
+
+# How many tasks a backend's loops may run on (`_foreach_item`).
+@inline _max_num_tasks(dc::AbstractDownconvertAndCorrelator) =
+    dc.buffers isa Vector ? Threads.nthreads() : 1
 
 # This thread's scratch set. Bounds-checked: threads adopted after construction
 # (`jl_adopt_thread`) can exceed the `Threads.maxthreadid()` it was sized for, and must
@@ -153,12 +149,12 @@ end
 # one (the CPU kernels do; the Int16 and bit-wise kernels ignore it): the whole sample
 # buffer plus the correlator spread, since `gen_code_replica!` writes *at* `first(sample_range)`.
 # The CPU method draws it from the backend's per-thread `ScratchBuffers`, shared by
-# satellites and noise reference: each loop iteration, serial or `@batch`-pinned to a
-# thread, uses the slot alone.
+# satellites and noise reference: each work item, inline or in one of the threaded
+# loop's tasks (which never yields mid-item), uses the slot alone.
 #
 # `use_band_cache = false` keeps a bit-wise backend from reading the band sign planes
-# packed once per group: the noise reference passes it, as the planes belong to the
-# group whose loop it rides, possibly on another band. Other backends ignore it.
+# packed for the satellites: the noise reference passes it, as its items run on the
+# backend without a band's planes. Other backends ignore it.
 @inline function _despread_one_signal!(
     dc::CPUDownconvertAndCorrelator,
     correlator_bank,
@@ -627,13 +623,13 @@ end
 $(SIGNATURES)
 
 Downconvert and correlate all available satellites, for every backend (a backend
-customises `_despread_one_signal!`, `_dc_one_group!`, `_check_sample_type` and
-`_threading`). Returns a new `TrackState` whose slot *values* are detached from the
-input but whose key set (`Indices`) is *shared* with it, which saves copying the hash
-table on every `track` iteration; `track` detaches the keys once. Do not
-`add_satellite!`/`remove_satellite!` on this function's direct output, or you corrupt
-the input's keys (#123). The copy is otherwise shallow: per-sat scratch vectors are
-shared, see [`track`](@ref). The only per-call allocation is the slot-value copy.
+customises `_despread_one_signal!`, `_prepare_band_samples` and `_check_sample_type`).
+Returns a new `TrackState` whose slot *values* are detached from the input but whose key
+set (`Indices`) is *shared* with it, which saves copying the hash table on every `track`
+iteration; `track` detaches the keys once. Do not `add_satellite!`/`remove_satellite!` on
+this function's direct output, or you corrupt the input's keys (#123). The copy is
+otherwise shallow: per-sat scratch vectors are shared, see [`track`](@ref). The only
+per-call allocation is the slot-value copy.
 
 The **noise estimators are shared too**, and this call advances them: a
 [`CorrelatorNoiseDensityEstimator`](@extref TrackingLoops.CorrelatorNoiseDensityEstimator)'s window
@@ -662,7 +658,7 @@ end
 $(SIGNATURES)
 
 In-place version: writes the new `TrackedSat` values into each group's existing
-storage (threaded `@batch` iterations write disjoint slots) and returns
+storage (the threaded loop's tasks write disjoint slots) and returns
 `track_state`. Allocation-free in steady state, see [`track!`](@ref).
 
 `nco_update_interval` and `nco_update_index` restrict the pass to one NCO update span of a
@@ -706,8 +702,8 @@ function downconvert_and_correlate!(
     measure_noise::Bool = true,
 )
     # `measure_noise = false` skips resolving the noise work, not just running it.
-    # Branching here, not in `_noise_items`, keeps each arm's `_NoiseWork` concretely
-    # typed; the empty arm is the `()` specialisation the group tail compiles anyway.
+    # Branching here, not in `_noise_items`, keeps each arm's noise items concretely
+    # typed.
     samples_unchanged || _new_samples!(dc)
     groups = Tuple(track_state.groups)
     if measure_noise
@@ -718,10 +714,9 @@ function downconvert_and_correlate!(
             nco_update_index,
             nco_update_interval,
         )
-        _dc_groups!(
+        _correlate_groups!(
             groups,
             noise_items,
-            _num_noise_items(noise_items),
             dc,
             samples_by_band,
             nco_update_index,
@@ -729,10 +724,9 @@ function downconvert_and_correlate!(
             stop_before_partial,
         )
     else
-        _dc_groups!(
+        _correlate_groups!(
             groups,
             (),
-            0,
             dc,
             samples_by_band,
             nco_update_index,
@@ -743,120 +737,117 @@ function downconvert_and_correlate!(
     return track_state
 end
 
-# Walk the groups, handing the span's noise work to the first. The items carry
-# their own band samples and signal; they only ride that group's loop, so on a
-# threaded backend the despread runs alongside the satellite correlations. Handing
-# them to one group (not every `_dc_one_group!`) despreads each signal exactly once
-# however the satellites are grouped. A state with no groups has no noise estimators.
-@inline _dc_groups!(::Tuple{}, args::Vararg{Any,7}) = nothing
-@inline function _dc_groups!(
-    groups::Tuple{SignalGroup,Vararg{SignalGroup}},
-    noise_items,
-    n_noise::Int,
+# Correlate all groups' satellites and run the span's noise despreads, as the items of one
+# loop. A loop per group would wait for its last item once per signal, and keep Julia's idle
+# threads spinning between the many short loops. The noise despreads come first, as they can
+# take longest (the bit-wise backends pack the samples anew for each), and the loop would
+# wait for one started last.
+#
+# Each item is the only writer of its satellite slot, or of its noise estimator's window and
+# RNG (so seeded runs stay reproducible), and replica scratch is per thread.
+@inline function _correlate_groups!(
+    groups::Tuple,
+    noise_items::Tuple,
     dc,
     samples_by_band,
     nco_update_index,
     nco_update_interval,
     stop_before_partial,
 )
-    _dc_one_group!(
-        first(groups),
-        dc,
-        samples_by_band,
-        nco_update_index,
+    group_work = map(groups) do group
+        _group_work(group, dc, samples_by_band, nco_update_index, nco_update_interval)
+    end
+    num_noise_items = length(noise_items)
+    num_items = num_noise_items + _num_satellites(groups)
+    _foreach_item(num_items, _max_num_tasks(dc)) do i
+        if i <= num_noise_items
+            _run_noise_item!(i, noise_items, dc)
+        else
+            _correlate_satellite!(i - num_noise_items, group_work, stop_before_partial)
+        end
+    end
+end
+
+@inline _num_satellites(groups::Tuple) =
+    sum(map(g -> length(g.satellites.values), groups); init = 0)
+
+# What the correlation of a group's satellites shares in this pass, with the band's samples
+# prepared for the backend. `nothing`, by type, for a group on a band without samples,
+# which must be empty.
+@inline function _group_work(
+    group::SignalGroup,
+    dc,
+    samples_by_band,
+    nco_update_index,
+    nco_update_interval,
+)
+    satellites = group.satellites.values
+    band_id = get_band_id(group.band)
+    if !haskey(samples_by_band, band_id)
+        isempty(satellites) || _throw_missing_band_samples(band_id)
+        return nothing
+    end
+    band_samples = samples_by_band[band_id]
+    isempty(satellites) || _check_sample_type(dc, band_samples)
+    nco_update_sample_range = _nco_update_sample_range(
         nco_update_interval,
-        stop_before_partial,
-        noise_items,
-        n_noise,
-    )
-    _dc_groups!(
-        Base.tail(groups),
-        (),
-        0,
-        dc,
-        samples_by_band,
         nco_update_index,
-        nco_update_interval,
+        band_samples.sampling_frequency,
+        get_num_samples(band_samples),
+    )
+    (;
+        satellites,
+        dc = _prepare_band_samples(dc, band_id, band_samples, length(satellites)),
+        band_samples,
+        nco_update_sample_range,
+    )
+end
+
+@noinline _throw_missing_band_samples(band_id) = throw(
+    ArgumentError(
+        "The TrackState tracks satellites on band `:$band_id`, but got no samples for it.",
+    ),
+)
+
+# Correlate the `i`-th of all groups' satellites: an unrolled walk, as the groups' types
+# differ.
+@inline _correlate_satellite!(::Int, ::Tuple{}, _) = nothing
+@inline _correlate_satellite!(i::Int, group_work::Tuple{Nothing,Vararg}, stop) =
+    _correlate_satellite!(i, Base.tail(group_work), stop)
+@inline function _correlate_satellite!(i::Int, group_work::Tuple, stop_before_partial)
+    (; satellites, dc, band_samples, nco_update_sample_range) = first(group_work)
+    num_satellites = length(satellites)
+    i > num_satellites && return _correlate_satellite!(
+        i - num_satellites,
+        Base.tail(group_work),
         stop_before_partial,
     )
+    @inbounds satellites[i] = _update_tracked_sat_correlator_bank(
+        satellites[i],
+        dc,
+        band_samples.samples,
+        get_num_samples(band_samples),
+        nco_update_sample_range,
+        band_samples.sampling_frequency,
+        band_samples.intermediate_frequency,
+        stop_before_partial,
+    )
+    return nothing
 end
 
 # The span's noise work: one descriptor per measured signal, keyed off
 # `noise_estimators`, so a signal two groups carry is measured once. Resolved on the
-# caller's thread, so `_check_sample_type` still throws its `ArgumentError` before
-# any kernel, and parked behind one pointer for the `@batch` closure (see
-# `_park_noise_items!`).
+# calling task, so `_check_sample_type` still throws its `ArgumentError` before
+# any kernel.
 #
-# Unrolled, as estimator types differ per signal and a runtime loop would allocate.
-# Only type-domain decisions are made here (a signal no group tracks, a band without
-# samples), so the tuple's length depends on types alone; an out-of-range span is left
-# to `update_noise!`'s `num_samples > 0` guard.
-@inline function _noise_items(
+# Unrolled over the estimators, as their types differ per signal and a runtime loop would
+# allocate; a recursion passing the groups along exceeds inference's limits from three
+# groups on and boxes them. Only type-domain decisions are made here (a signal no group
+# tracks, a band without samples), so the tuple's length depends on types alone; an
+# out-of-range span is left to `update_noise!`'s `num_samples > 0` guard.
+@generated function _noise_items(
     dc::AbstractDownconvertAndCorrelator,
-    track_state::TrackState,
-    samples_by_band::SamplesByBand,
-    nco_update_index::Int,
-    nco_update_interval,
-)
-    noise_estimators = track_state.noise_estimators
-    _park_noise_items!(
-        track_state.noise_descriptor,
-        _noise_items_walk(
-            noise_estimators,
-            dc,
-            track_state.groups,
-            samples_by_band,
-            nco_update_index,
-            nco_update_interval,
-        ),
-    )
-end
-
-# Park the descriptors in the `TrackState`'s reusable cell and return the box. The
-# `@batch` argument tuple copies an immutable descriptor by value (152 B for a
-# `CorrelatorNoiseDensityEstimator`, a `BandSamples` and a `GPSL1CA`, which raised a
-# launch from ~96 B to 240 B) but a mutable box as one 8 B pointer.
-#
-# The box is reused across launches. Its type names the caller's `BandSamples`,
-# unknown until the first call, so the cell is a `Base.RefValue{Any}` holding a
-# concretely typed box, replaced only when the sample type changes. The box roots
-# the descriptors, hence keeps the last call's sample buffer reachable until the
-# next call. Nothing to measure stays `()` and adds nothing to the launch.
-@inline _park_noise_items!(::Base.RefValue{Any}, ::Tuple{}) = ()
-@inline function _park_noise_items!(
-    cell::Base.RefValue{Any},
-    items::T,
-) where {T<:Tuple{Any,Vararg{Any}}}
-    box = cell[]
-    box isa Base.RefValue{T} || return _new_noise_items_box!(cell, items)
-    box[] = items
-    box
-end
-
-# First call with this descriptor type; `@noinline` keeps the hot path small.
-@noinline function _new_noise_items_box!(
-    cell::Base.RefValue{Any},
-    items::T,
-) where {T<:Tuple}
-    box = Base.RefValue{T}(items)
-    cell[] = box
-    box
-end
-
-# Work items to add to the satellites' range; folds to a literal.
-@inline _num_noise_items(::Tuple{}) = 0
-@inline _num_noise_items(::Base.RefValue{<:Tuple{Vararg{Any,N}}}) where {N} = N
-
-# A group loop's noise work: `()` (nothing to measure, or not the carrying group)
-# or the box the descriptors are parked in.
-const _NoiseWork = Union{Tuple{},Base.RefValue{<:Tuple}}
-
-# Unrolled over the estimators; a recursion passing the groups along exceeds inference's
-# limits from three groups on and boxes them.
-@generated function _noise_items_walk(
-    estimators::NamedTuple{K},
-    dc::AbstractDownconvertAndCorrelator,
-    groups::SignalGroups,
+    track_state::TrackState{<:Any,<:Any,<:NamedTuple{K}},
     samples_by_band::SamplesByBand,
     nco_update_index::Int,
     nco_update_interval,
@@ -864,10 +855,10 @@ const _NoiseWork = Union{Tuple{},Base.RefValue{<:Tuple}}
     items = map(eachindex(K)) do i
         :(
             _noise_item(
-                estimators[$i],
+                track_state.noise_estimators[$i],
                 Val($(QuoteNode(K[i]))),
                 dc,
-                groups,
+                track_state.groups,
                 samples_by_band,
                 nco_update_index,
                 nco_update_interval,
@@ -899,7 +890,7 @@ end
     # The samples are per band; only the despreading code is per signal. A band
     # without samples in this call measures nothing (a multi-band state may be
     # advanced one band at a time); a group with satellites there still throws in
-    # `_dc_one_group!`.
+    # `_group_work`.
     found_band_samples =
         _band_samples_if_present(samples_by_band, Val(_signal_band_id(typeof(signal))))
     isempty(found_band_samples) && return ()
@@ -928,17 +919,9 @@ end
 
 # Run the `j`-th descriptor: an unrolled walk, as the tuple is heterogeneous.
 @inline _run_noise_item!(::Int, ::Tuple{}, ::Any) = nothing
-@inline _run_noise_item!(j::Int, box::Base.RefValue{<:Tuple}, dc) =
-    _run_noise_item!(j, box[], dc)
 @inline _run_noise_item!(j::Int, items::Tuple, dc) =
     j == 1 ? _apply_noise_item!(first(items), dc) :
     _run_noise_item!(j - 1, Base.tail(items), dc)
-
-# All of them, in order: the serial backends' path.
-@inline _run_noise_items!(::Tuple{}, ::Any) = nothing
-@inline _run_noise_items!(box::Base.RefValue{<:Tuple}, dc) = _run_noise_items!(box[], dc)
-@inline _run_noise_items!(items::Tuple, dc) =
-    (_apply_noise_item!(first(items), dc); _run_noise_items!(Base.tail(items), dc))
 
 # Band `B`'s samples as a 0- or 1-tuple; folds at compile time.
 @inline _band_samples_if_present(
@@ -1006,100 +989,15 @@ end
 # non-`Complex{Int16}` buffers with an `ArgumentError`.
 @inline _check_sample_type(::AbstractDownconvertAndCorrelator, band_samples) = nothing
 
-# Per-group body shared by every backend. `noise_items` / `n_noise` are the span's
-# noise despreads, non-empty for one group (see `_dc_groups!`); they carry their own
-# band samples, and an empty group still runs to carry them.
-@inline function _dc_one_group!(
-    g::SignalGroup,
+# Prepare a band's samples for its groups' satellites and return the backend that reads the
+# result. The bit-wise backends pack the samples into sign (and magnitude) planes here, once
+# per band; the others correlate the samples as they are.
+@inline _prepare_band_samples(
     dc::AbstractDownconvertAndCorrelator,
-    samples_by_band::SamplesByBand,
-    nco_update_index::Int,
-    nco_update_interval,
-    stop_before_partial::Bool,
-    noise_items::_NoiseWork,
-    n_noise::Int,
-)
-    vals = g.satellites.values
-    isempty(vals) && n_noise == 0 && return nothing
-    band_samples = samples_by_band[get_band_id(g.band)]
-    _check_sample_type(dc, band_samples)
-    num_buffer_samples = get_num_samples(band_samples)
-    nco_update_sample_range = _nco_update_sample_range(
-        nco_update_interval,
-        nco_update_index,
-        band_samples.sampling_frequency,
-        num_buffer_samples,
-    )
-    _dc_group_loop!(
-        dc,
-        vals,
-        noise_items,
-        n_noise,
-        band_samples.samples,
-        num_buffer_samples,
-        nco_update_sample_range,
-        band_samples.sampling_frequency,
-        band_samples.intermediate_frequency,
-        stop_before_partial,
-    )
-end
-
-# Threading strategy for the group loop, declared per backend via `_threading`.
-struct _SerialLoop end
-struct _BatchLoop end
-
-# A backend holding one scratch set per thread (`threaded = true`) runs under `@batch`.
-@inline _threading(dc::AbstractDownconvertAndCorrelator) = _threading_of(dc.buffers)
-@inline _threading_of(::Vector) = _BatchLoop()
-@inline _threading_of(_) = _SerialLoop()
-
-@inline _dc_group_loop!(
-    dc::AbstractDownconvertAndCorrelator,
-    vals,
-    noise_items,
-    n_noise::Int,
-    args::Vararg{Any,6},
-) = _dc_group_loop!(_threading(dc), dc, vals, noise_items, n_noise, args...)
-
-# Serial: the noise despreads run first.
-@inline function _dc_group_loop!(
-    ::_SerialLoop,
-    dc,
-    vals,
-    noise_items,
-    n_noise::Int,
-    args::Vararg{Any,6},
-)
-    n_noise > 0 && _run_noise_items!(noise_items, dc)
-    @inbounds for i in eachindex(vals)
-        vals[i] = _update_tracked_sat_correlator_bank(vals[i], dc, args...)
-    end
-    return nothing
-end
-
-# Threaded: the noise despreads are extra items at the end of the satellites' range.
-# One costs about what a satellite's correlation does, and nearly nothing in wall
-# time where the satellites leave a thread idle. Thread-safe as each item is the only
-# writer of its estimator's window and RNG (so seeded runs stay reproducible), and
-# replica scratch is per thread.
-@inline function _dc_group_loop!(
-    ::_BatchLoop,
-    dc,
-    vals,
-    noise_items,
-    n_noise::Int,
-    args::Vararg{Any,6},
-)
-    n = length(vals)
-    @batch for i = 1:(n+n_noise)
-        if i <= n
-            @inbounds vals[i] = _update_tracked_sat_correlator_bank(vals[i], dc, args...)
-        else
-            _run_noise_item!(i - n, noise_items, dc)
-        end
-    end
-    return nothing
-end
+    band_id::Symbol,
+    band_samples,
+    num_satellites::Int,
+) = dc
 
 """
 $(SIGNATURES)

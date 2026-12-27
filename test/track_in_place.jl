@@ -1,6 +1,6 @@
 module TrackInPlaceTest
 
-using Test: @test, @testset
+using Test: @test, @test_throws, @testset
 using GNSSSignals: CBOC
 using Random: MersenneTwister
 using Unitful: Hz
@@ -28,7 +28,8 @@ using Tracking:
     get_last_filtered_prompt,
     get_filtered_prompts,
     get_tracked_sat,
-    CPUDownconvertAndCorrelator
+    CPUDownconvertAndCorrelator,
+    TwoBitDownconvertAndCorrelator
 using TrackingLoops:
     NoiseReferencedCN0Estimator,
     NWPRCN0Estimator,
@@ -102,7 +103,11 @@ function measure_dc!(dc, samples, track_state, sampling_frequency)
     for _ = 1:8
         downconvert_and_correlate!(dc, samples_by_band, track_state)
     end
-    @allocated downconvert_and_correlate!(dc, samples_by_band, track_state)
+    # The smallest of several calls: a thread's scratch grows when a spawned task first
+    # runs there, which can still happen after the warm-up.
+    minimum(1:10) do _
+        @allocated downconvert_and_correlate!(dc, samples_by_band, track_state)
+    end
 end
 
 function measure_est!(track_state, sampling_frequency)
@@ -141,9 +146,9 @@ end
     end
 
     @test measure_reset!(track_state) == 0
-    # The threaded backend keeps a small residual (`@batch`'s
-    # ManualMemory.Reference and Bumper checkpoints inside Polyester's closure),
-    # capped loosely enough to still catch per-satellite allocations.
+    # The threaded backend spawns tasks when there is more than one work item (not here:
+    # one satellite, no noise despread), capped loosely enough to still catch
+    # per-satellite allocations.
     @test measure_est!(track_state, sampling_frequency) == 0
     if !threaded
         @test measure_dc!(dc, samples, track_state, sampling_frequency) == 0
@@ -190,76 +195,47 @@ end
         if !threaded
             @test measure_dc!(dc, samples, track_state, sampling_frequency) == 0
         else
-            @test measure_dc!(dc, samples, track_state, sampling_frequency) <= 1024
+            # Two items, the satellite and the noise despread: the loop spawns a task.
+            @test measure_dc!(dc, samples, track_state, sampling_frequency) <= 2048
         end
     end
 end
 
-# What the noise reference costs the threaded launch, below the loose cap above.
-# Polyester copies what a `@batch` region references into its argument tuple by
-# value, so the noise descriptor is reached through one box: one pointer more in
-# the tuple, one 16-byte size class at most. Asserted against a state that reads no
-# density, since the byte count is Polyester's to change; two satellites, so the
-# loop has a residual at all.
-@static if VERSION >= v"1.11"
-    @testset "the noise reference adds one pointer to the threaded launch residual" begin
-        sampling_frequency = 4e6Hz
-        samples, gpsl1, carrier_doppler, start_code_phase = gen_samples(sampling_frequency)
-        make_state(make_cn0_estimator) = TrackState([
-            TrackedSat(
-                gpsl1,
-                prn,
-                start_code_phase,
-                carrier_doppler - 20Hz;
-                cn0_estimator = make_cn0_estimator(),
-            ) for prn = 1:2
-        ],)
-        plain_state = make_state(() -> NWPRCN0Estimator(gpsl1))
-        noise_state = make_state(NoiseReferencedCN0Estimator)
-        @test keys(plain_state.noise_estimators) == ()
-        @test keys(noise_state.noise_estimators) == (:GPSL1CA,)
-
-        plain_dc = CPUDownconvertAndCorrelator(; threaded = true)
-        noise_dc = CPUDownconvertAndCorrelator(; threaded = true)
-        for _ = 1:8
-            track!(
-                samples,
-                plain_state,
-                sampling_frequency;
-                downconvert_and_correlator = plain_dc,
-            )
-            track!(
-                samples,
-                noise_state,
-                sampling_frequency;
-                downconvert_and_correlator = noise_dc,
-            )
+# Each `track!` call spawns its own tasks, so calls that run at the same time, and calls
+# after one that threw, track as the serial backend does.
+@testset "threaded track! calls do not disturb each other" begin
+    sampling_frequency = 4e6Hz
+    samples, gpsl1, carrier_doppler, start_code_phase = gen_samples(sampling_frequency)
+    make_state() = TrackState([
+        TrackedSat(gpsl1, prn, start_code_phase, carrier_doppler - 20Hz) for prn = 1:6
+    ],)
+    function run_track(threaded)
+        state = make_state()
+        dc = CPUDownconvertAndCorrelator(; threaded)
+        for _ = 1:50
+            track!(samples, state, sampling_frequency; downconvert_and_correlator = dc)
         end
-
-        @test measure_dc!(noise_dc, samples, noise_state, sampling_frequency) <=
-              measure_dc!(plain_dc, samples, plain_state, sampling_frequency) + 16
-
-        # The box is provisioned once and survives the copies `track` and
-        # `track!` make.
-        box = noise_state.noise_descriptor[]
-        @test box isa Base.RefValue
-        track!(
-            samples,
-            noise_state,
-            sampling_frequency;
-            downconvert_and_correlator = noise_dc,
-        )
-        @test noise_state.noise_descriptor[] === box
-        @test track(
-            samples,
-            noise_state,
-            sampling_frequency;
-            downconvert_and_correlator = noise_dc,
-        ).noise_descriptor === noise_state.noise_descriptor
-
-        # A state that reads no density never provisions one.
-        @test isnothing(plain_state.noise_descriptor[])
+        map(1:6) do prn
+            sat = get_tracked_sat(state, prn)
+            get_code_phase(sat), get_carrier_doppler(sat), get_last_filtered_prompt(sat)
+        end
     end
+    expected = run_track(false)
+    @test run_track(true) == expected
+    tasks = [Threads.@spawn(run_track(true)) for _ = 1:6]
+    @test all(==(expected), fetch.(tasks))
+
+    # The bit-wise backends reject float samples.
+    @test_throws ArgumentError track!(
+        samples,
+        make_state(),
+        sampling_frequency;
+        downconvert_and_correlator = TwoBitDownconvertAndCorrelator(;
+            magnitude_threshold = 2,
+            threaded = true,
+        ),
+    )
+    @test run_track(true) == expected
 end
 
 # Pre-sync allocation guard (#198). The per-stage test above measures its

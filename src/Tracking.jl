@@ -8,7 +8,6 @@ using SinCosLUT
 using StaticArrays
 using Dictionaries
 using Accessors
-using Polyester
 
 # The device-independent loop core (post-correlation processing, discriminators,
 # bit synchronization, C/N₀ and noise estimation, loop filters, the tracking
@@ -189,8 +188,9 @@ The `downconvert_and_correlate(!)` loops are defined once on this type (see
 `_despread_one_signal!` (the correlation primitive, for satellites and the noise
 reference alike; alone it gives a working single-signal backend),
 `_correlate_signals` (multi-signal kernel), `_scratch_buffers` (default this thread's
-set of the backend's `buffers`), `_threading` (default from the backend's `buffers`: threaded for one set per thread) and
-`_check_sample_type` (default no-op).
+set of the backend's `buffers`), `_max_num_tasks` (default from the backend's `buffers`:
+`Threads.nthreads()` for one set per thread, else 1), `_prepare_band_samples` (per-band
+work shared by its satellites, default none) and `_check_sample_type` (default no-op).
 """
 abstract type AbstractDownconvertAndCorrelator end
 
@@ -218,6 +218,7 @@ include("tracking_state.jl")
 include("sample_parameters.jl")
 include("downconvert_and_correlate.jl")
 include("downconvert_and_correlate_fused.jl")
+include("threaded_loop.jl")
 include("downconvert_and_correlate_cpu.jl")
 include("downconvert_and_correlate_int16.jl")
 include("downconvert_and_correlate_onebit.jl")

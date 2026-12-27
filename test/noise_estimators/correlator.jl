@@ -365,7 +365,7 @@ end
 
 @testset "the serial and threaded loops measure bit-identically" begin
     # One work item is the sole writer of its window and RNG, so the seeded draws
-    # match and the windows agree bit for bit; catches shared state in `@batch`.
+    # match and the windows agree bit for bit; catches shared state in the threaded loop.
     samples = ComplexF32.(_sky(45.0; seed = 12))
     densities = map((
         CPUDownconvertAndCorrelator(),
@@ -426,14 +426,15 @@ end
     samples_by_band = (L1 = BandSamples(_sky(-Inf; seed = 22), FS),)
     items = Tracking._noise_items(dc, ts, samples_by_band, 0, nothing)
     # One descriptor, for L1 alone — its length is a property of the types.
-    @test items isa Base.RefValue{<:Tuple{Any}}
+    @test items isa Tuple{Any}
     @test Base.return_types(
         Tracking._noise_items,
-        (typeof(dc), typeof(ts), typeof(samples_by_band), Int, Nothing),
+        Tuple{typeof(dc),typeof(ts),typeof(samples_by_band),Int,Nothing},
     ) == [typeof(items)]
-    resolve(dc, ts, m) = Tracking._noise_items(dc, ts, m, 0, nothing)
-    resolve(dc, ts, samples_by_band)
-    @test @allocated(resolve(dc, ts, samples_by_band)) == 0
+    # Measured inside a function: at top level, the returned tuple itself is boxed.
+    resolve_allocations(dc, ts, m) = @allocated Tracking._noise_items(dc, ts, m, 0, nothing)
+    resolve_allocations(dc, ts, samples_by_band)
+    @test resolve_allocations(dc, ts, samples_by_band) == 0
 end
 
 @testset "a signal without a consumer is never despread" begin

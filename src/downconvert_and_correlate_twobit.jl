@@ -439,12 +439,12 @@ const _NO_TWOBIT_BAND = TwoBitBandBuffers()
     nothing
 end
 
-# Below this many full words a `@batch` spawn costs more than it saves.
+# Below this many full words another task costs more than it saves.
 const _TB_BAND_PAR_MIN = 512
 
 # Pack the band's `M` sign + magnitude planes; plane `j` occupies `stride` words at
 # `(j-1)*stride`, ending in two zero funnel pad words. The pack sits on the critical path
-# before the per-sat `@batch`, so the threaded backend splits large captures' full words
+# before the per-sat loop, so the threaded backend splits large captures' full words
 # across threads.
 function _tb_pack_band!(
     band::TwoBitBandBuffers,
@@ -454,7 +454,7 @@ function _tb_pack_band!(
     p_sig::Ptr{Int16},
     num_rows::Int,
     thr::Int16,
-    threaded::Bool,
+    max_num_tasks::Int,
 )
     nwb = cld(num_samples, 64)
     stride = nwb + 2                                # 2 funnel-pad words (realign reads past nwb)
@@ -466,14 +466,13 @@ function _tb_pack_band!(
     mlim = _tb_mag_lim(thr)
     r = num_samples & 63
     full = fld(num_samples, 64)
-    if threaded && M * full >= _TB_BAND_PAR_MIN
-        nch = min(Threads.nthreads(), cld(M * full, _TB_BAND_PAR_MIN))
-        # One isbits capture: past a few captures Polyester falls back to a closure
-        # `@cfunction`, unsupported on aarch64.
-        prm = (; per = cld(full, nch), full, M, stride, num_rows, moff, mlim)
-        @batch for c = 1:nch
-            wlo = (c - 1) * prm.per
-            whi = min(c * prm.per, prm.full) - 1
+    num_tasks = min(max_num_tasks, cld(M * full, _TB_BAND_PAR_MIN))
+    if num_tasks > 1
+        nblocks = min(4 * num_tasks, cld(M * full, _TB_BAND_PAR_MIN))
+        prm = (; per = cld(full, nblocks), full, M, stride, num_rows, moff, mlim)
+        _foreach_item(nblocks, num_tasks) do k
+            wlo = (k - 1) * prm.per
+            whi = min(k * prm.per, prm.full) - 1
             for j = 1:prm.M
                 _tb_pack_band_words!(
                     band,
@@ -622,9 +621,9 @@ struct TwoBitDownconvertAndCorrelator{
     B<:Union{TwoBitScratchBuffers,Vector{TwoBitScratchBuffers}},
 } <: AbstractDownconvertAndCorrelator
     buffers::B
-    # The planes the kernels read, set per group by `_dc_one_group!`: its band's, or
+    # The planes the kernels read, set per group by `_prepare_band_samples`: its band's, or
     # empty planes that select the per-sat direct pack.
-    band::Base.RefValue{TwoBitBandBuffers}
+    band::TwoBitBandBuffers
     # One packed set per band id, kept across calls.
     bands::Dict{Symbol,TwoBitBandBuffers}
     # Counts the calls that brought new samples (see `_new_samples!`).
@@ -648,7 +647,7 @@ TwoBitDownconvertAndCorrelator(;
     threaded::Bool = false,
 ) = TwoBitDownconvertAndCorrelator(
     _scratch_sets(TwoBitScratchBuffers, threaded),
-    Ref(_NO_TWOBIT_BAND),
+    _NO_TWOBIT_BAND,
     Dict{Symbol,TwoBitBandBuffers}(),
     Ref(0),
     Int(block_length),
@@ -812,7 +811,7 @@ end
         code_phase0 = Float64(code_phase)
         num_rows = size(samples, 1)
         p_sig = Ptr{Int16}(pointer(samples))
-        band = dc.band[]                            # band-shared sample planes (>1 sat)
+        band = dc.band                            # band-shared sample planes (>1 sat)
         band_shared = use_band_cache && !isempty(band.mrband)  # pre-packed per group when it pays off
         bandstride = cld(num_rows, 64) + 2          # per-antenna plane stride in `band`
 
@@ -1001,7 +1000,7 @@ function _twobit_hybrid_blocked!(
     code_phase0 = Float64(code_phase)
     num_rows = size(samples, 1)
     p_sig = Ptr{Int16}(pointer(samples))
-    band = dc.band[]
+    band = dc.band
     band_shared = use_band_cache && !isempty(band.mrband)
     bandstride = cld(num_rows, 64) + 2
 
@@ -1476,7 +1475,7 @@ end
         carphase = Float64(carrier_phase)
         num_rows = size(samples, 1)
         p_sig = Ptr{Int16}(pointer(samples))
-        band = dc.band[]                            # band-shared sample planes (>1 sat)
+        band = dc.band                            # band-shared sample planes (>1 sat)
         band_shared = !isempty(band.mrband)
         bandstride = cld(num_rows, 64) + 2
         $setup
@@ -1637,62 +1636,32 @@ end
 # The per-sat chunk loop is the generic `_update_tracked_sat_correlator_bank`; the backend
 # boundary is `_correlate_signals` above.
 
-@inline function _dc_one_group!(
-    g::SignalGroup,
+# Band pack for >1 sat only, per band (see the one-bit `_prepare_band_samples`).
+@inline function _prepare_band_samples(
     dc::TwoBitDownconvertAndCorrelator,
-    samples_by_band::SamplesByBand,
-    nco_update_index::Int,
-    nco_update_interval,
-    stop_before_partial::Bool,
-    noise_items::_NoiseWork,
-    n_noise::Int,
+    band_id::Symbol,
+    band_samples,
+    num_satellites::Int,
 )
-    vals = g.satellites.values
-    isempty(vals) && n_noise == 0 && return nothing
-    band_samples = samples_by_band[get_band_id(g.band)]
-    _check_sample_type(dc, band_samples)
-    # Band pack for >1 sat only, per band (see the one-bit `_dc_one_group!`).
-    if length(vals) > 1
-        band = _band_buffers!(dc, get_band_id(g.band))
-        if _claim_band_pack!(dc, band)
-            samples = band_samples.samples
-            nsamp = get_num_samples(band_samples)
-            M = samples isa AbstractMatrix ? size(samples, 2) : 1
-            num_rows = samples isa AbstractMatrix ? size(samples, 1) : length(samples)
-            GC.@preserve samples _tb_pack_band!(
-                band,
-                samples,
-                nsamp,
-                M,
-                Ptr{Int16}(pointer(samples)),
-                num_rows,
-                dc.magnitude_threshold,
-                _threading(dc) isa _BatchLoop,
-            )
-        end
-        dc.band[] = band
-    else
-        dc.band[] = _NO_TWOBIT_BAND
+    num_satellites > 1 || return @set dc.band = _NO_TWOBIT_BAND
+    band = _band_buffers!(dc, band_id)
+    if _claim_band_pack!(dc, band)
+        samples = band_samples.samples
+        nsamp = get_num_samples(band_samples)
+        M = samples isa AbstractMatrix ? size(samples, 2) : 1
+        num_rows = samples isa AbstractMatrix ? size(samples, 1) : length(samples)
+        GC.@preserve samples _tb_pack_band!(
+            band,
+            samples,
+            nsamp,
+            M,
+            Ptr{Int16}(pointer(samples)),
+            num_rows,
+            dc.magnitude_threshold,
+            _max_num_tasks(dc),
+        )
     end
-    num_buffer_samples = get_num_samples(band_samples)
-    nco_update_sample_range = _nco_update_sample_range(
-        nco_update_interval,
-        nco_update_index,
-        band_samples.sampling_frequency,
-        num_buffer_samples,
-    )
-    _dc_group_loop!(
-        dc,
-        vals,
-        noise_items,
-        n_noise,
-        band_samples.samples,
-        num_buffer_samples,
-        nco_update_sample_range,
-        band_samples.sampling_frequency,
-        band_samples.intermediate_frequency,
-        stop_before_partial,
-    )
+    return @set dc.band = band
 end
 
 # The public `downconvert_and_correlate(!)` entry points are the backend-agnostic ones of
