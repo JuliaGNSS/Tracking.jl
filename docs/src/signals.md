@@ -67,7 +67,9 @@ bit, overlay period or code cycle. Until sync, one code period is integrated reg
 
 `PRNs` is the range the upstream code table defines; this package does not check
 it, and other PRNs give an all-zero or out-of-bounds code. BeiDou B2b-I's table
-has 63 columns, but the ICD defines codes for PRN 6-58 only.
+has 63 columns, but the ICD defines codes for PRN 6-58 only. For example,
+use PRN 6 for a B2b-I replica. PRN 1 generates an all-zero code
+([#234](https://github.com/JuliaGNSS/Tracking.jl/issues/234)).
 
 Signals sharing a band can be tracked on one [`BandSamples`](@ref)
 regardless of constellation: Galileo E5b and BeiDou B2b share the 1207.14 MHz
@@ -106,10 +108,6 @@ and the ICD says it will eventually be discontinued.
   D1 bit grid, not the per-satellite rate GNSSSignals reports as
   `get_bit_rate(signal, prn)`. See TrackingLoops'
   [BeiDou GEO satellites](https://juliagnss.github.io/TrackingLoops.jl/stable/bit_sync/#BeiDou-GEO-satellites).
-- **BeiDou B2b-I** correlates to an all-zero prompt on a clean replica, which
-  takes the loop down through a NaN Doppler
-  ([#234](https://github.com/JuliaGNSS/Tracking.jl/issues/234)); its defaults
-  and sync detector are checked, but it is not usable end to end.
 - **Long-overlay pilots** (`GPSL1C_P`, `BeiDouB1C_P`) need a full 18 s overlay
   period before the hard rotation sweep can lock
   ([#215](https://github.com/JuliaGNSS/Tracking.jl/issues/215)).

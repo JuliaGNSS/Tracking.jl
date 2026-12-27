@@ -21,10 +21,12 @@ const _PRECOMPILE_SIGNALS = (
     GalileoE1C(),
     GalileoE1C(CBOC),
     BeiDouB1I(),
-    # BeiDou B2b is left out: a clean replica yields an all-zero prompt, a NaN
-    # Doppler and then an `InexactError` (#234).
+    BeiDouB2bI(),
     BeiDouB3I(),
 )
+
+# Defined for every signal above, including BeiDou B2b-I (PRNs 6–58).
+const _PRECOMPILE_PRN = 6
 
 # The BOC signals need at least their sub-chip rate (12× the chip rate for
 # TMBOC/CBOC/QMBOC), so 1.023 MHz codes get 24 samples per chip and the faster
@@ -48,7 +50,7 @@ function _precompile_samples(signal)
     indices = 0:(num_samples-1)
     samples_f32 = ComplexF32.(
         cis.(2π .* 200.0 .* indices ./ ustrip(Hz, sampling_freq)) .*
-        gen_code(num_samples, signal, 1, sampling_freq, code_freq, 0.0),
+        gen_code(num_samples, signal, _PRECOMPILE_PRN, sampling_freq, code_freq, 0.0),
     )
     samples_f32, Complex{Int16}.(round.(samples_f32 .* 512)), sampling_freq
 end
@@ -56,18 +58,19 @@ end
 # A function, so every call is statically dispatched on the signal type; methods
 # compiled through dynamic dispatch were not all cached.
 function _precompile_track(signal, samples_f32, samples_i16, sampling_freq, backend16)
-    state = TrackState([TrackedSat(signal, 1, 0.0, 180.0Hz)])
+    prn = _PRECOMPILE_PRN
+    state = TrackState([TrackedSat(signal, prn, 0.0, 180.0Hz)])
     for _ = 1:3
         track!(samples_f32, state, sampling_freq)
     end
-    state16 = TrackState([TrackedSat(signal, 1, 0.0, 180.0Hz)])
+    state16 = TrackState([TrackedSat(signal, prn, 0.0, 180.0Hz)])
     for _ = 1:3
         track!(samples_i16, state16, sampling_freq; downconvert_and_correlator = backend16)
     end
-    estimate_cn0(state, 1)
-    get_soft_bits(state, 1)
-    get_carrier_doppler(state, 1)
-    get_code_phase(state, 1)
+    estimate_cn0(state, prn)
+    get_soft_bits(state, prn)
+    get_carrier_doppler(state, prn)
+    get_code_phase(state, prn)
     nothing
 end
 
