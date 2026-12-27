@@ -175,6 +175,18 @@ end
     end
 end
 
+@testset "BeiDou B2b-I precompile workload" begin
+    signal = BeiDouB2bI()
+    @test any(s -> s isa BeiDouB2bI, Tracking._PRECOMPILE_SIGNALS)
+    samples_f32, samples_i16, fs = Tracking._precompile_samples(signal)
+    # PRN 1 gives an all-zero code, even before correlation (#234).
+    @test all(!iszero, samples_f32)
+    @test all(!iszero, samples_i16)
+    backend = Tracking.Int16DownconvertAndCorrelator(; max_sample_amplitude = 2^12)
+    @test Tracking._precompile_track(signal, samples_f32, samples_i16, fs, backend) ===
+          nothing
+end
+
 # Every signal has a row and no row is stale, and the integration-policy cell
 # matches the traits; the prose cells are left to review.
 @testset "docs/src/signals.md capability matrix is complete and current" begin
