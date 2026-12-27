@@ -86,11 +86,11 @@ In-place version of [`track`](@ref): overwrites the satellite slots of
 `track_state` and returns it.
 
 After one warmup call the single-threaded path is allocation-free. The threaded one
-(`threaded = true`, the default here) keeps a residual of about 96 B per group per
-correlate pass (one per `nco_update_interval` span, so it scales with the buffer
-length), when running on more than one thread with more than one work item in the
-group (the noise despreads count, riding the first group); see
-[`CPUDownconvertAndCorrelator`](@ref) for why.
+(`threaded = true`, the default here) shares the satellites of all groups among tasks,
+which cost a few hundred bytes each, when running on more than one thread with more than
+one work item (the noise despreads count). It spawns them once per correlate pass, one per
+`nco_update_interval` span, so this scales with the buffer length; see
+[`CPUDownconvertAndCorrelator`](@ref).
 
 For real-time loops, **construct the backend once outside the loop**:
 

@@ -114,7 +114,7 @@ The default [`CPUDownconvertAndCorrelator`](@ref) runs in Float32 and accepts an
 complex sample type. For `Complex{Int16}` samples there are three opt-in backends,
 selected via the `downconvert_and_correlator` keyword. Every backend runs
 single-threaded unless constructed with `threaded = true`, which parallelizes over the
-satellites of a group, as `track`'s default does:
+satellites of all groups, as `track`'s default does:
 
 - [`Int16DownconvertAndCorrelator`](@ref): integer arithmetic, typically
   ~1.3–2.9× faster. Its **required** `max_sample_amplitude` keyword is the largest

@@ -23,9 +23,35 @@ using TrackingLoops:
 
 @testset "Downconvert and Correlator" begin
     # Scratch grows lazily, so default construction needs no setup.
-    @test Tracking._threading(CPUDownconvertAndCorrelator()) isa Tracking._SerialLoop
-    @test Tracking._threading(CPUDownconvertAndCorrelator(; threaded = true)) isa
-          Tracking._BatchLoop
+    @test Tracking._max_num_tasks(CPUDownconvertAndCorrelator()) == 1
+    @test Tracking._max_num_tasks(CPUDownconvertAndCorrelator(; threaded = true)) ==
+          Threads.nthreads()
+end
+
+# The loop spawns its tasks at any thread count (with one thread the caller claims every
+# item itself), so this holds on a single thread too.
+@testset "threaded loop runs every item once and throws an item's error as is" begin
+    for num_tasks = 1:4, num_items = 0:9
+        runs = zeros(Int, num_items)
+        Tracking._foreach_item(i -> (runs[i] += 1), num_items, num_tasks)
+        @test runs == ones(Int, num_items)
+    end
+    fail_in_item(i) = throw(ArgumentError("item $i"))
+    for num_tasks = 1:3, bad in (1, 2, 5)
+        runs = zeros(Int, 5)
+        error, stack = try
+            Tracking._foreach_item(5, num_tasks) do i
+                runs[i] += 1
+                i == bad && fail_in_item(i)
+            end
+        catch e
+            e, sprint(Base.display_error, current_exceptions())
+        end
+        @test error == ArgumentError("item $bad")
+        # The stack shows where the item failed, not only where the loop was started.
+        @test contains(stack, "fail_in_item")
+        num_tasks > 1 && @test runs == ones(Int, 5)
+    end
 end
 
 @testset "Downconvert and correlate (threaded = $threaded)" for threaded in (false, true)
