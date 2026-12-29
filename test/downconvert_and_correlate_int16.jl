@@ -425,9 +425,10 @@ end
             tracking_loop = loop,
         )
         tsN = downconvert_and_correlate(dc, meas, TrackState(satN; tracking_loop = loop))
-        # Int16 wipes a passenger's carrier off a little differently from the signal
-        # alone, as v11.2 did: within 1 % of the driver's prompt.
-        tol = 0.01 * abs(get_prompt(first(get_tracked_sat(tsN, 1).signals).correlator_bank))
+        # Int16 rounds the carrier's start phase to a table step whenever an integration
+        # starts, and the driver's code boundary splits the passengers' integrations too:
+        # within 0.5 % of full scale (`make_capture`'s peak of 2000 over all samples).
+        tol = 0.005 * 2000 * nsamp
         for (s, signal) in zip(get_tracked_sat(tsN, 1).signals, signals)
             cs = single(signal)
             @test get_prompt(s.correlator_bank) ≈ get_prompt(cs) atol = tol
