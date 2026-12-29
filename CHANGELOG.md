@@ -1,5 +1,12 @@
 # Changelog
 
+## [12.1.2](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.1.1...v12.1.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **track:** precompile BeiDou B2b-I with a defined PRN ([18e03c7](https://github.com/JuliaGNSS/Tracking.jl/commit/18e03c75666270b0e348b29c059ade94f57b7697)), closes [#234](https://github.com/JuliaGNSS/Tracking.jl/issues/234)
+
 ## [12.1.1](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.1.0...v12.1.1) (2026-12-20)
 
 
