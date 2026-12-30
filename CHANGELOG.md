@@ -1,5 +1,13 @@
 # Changelog
 
+## [12.1.3](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.1.2...v12.1.3) (2026-12-30)
+
+
+### Performance Improvements
+
+* **dc:** run the threaded correlation on Julia's scheduler instead of Polyester ([cd6cda4](https://github.com/JuliaGNSS/Tracking.jl/commit/cd6cda4d8e60cb0f1b17daa8097e5d7b6892bd2a)), closes [#278](https://github.com/JuliaGNSS/Tracking.jl/issues/278)
+* **track:** stop allocating in track! with three or more signal groups ([dc4ba42](https://github.com/JuliaGNSS/Tracking.jl/commit/dc4ba4258777304f772d8bb6f44fb4a9bda35169))
+
 ## [12.1.2](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.1.1...v12.1.2) (2026-12-29)
 
 
