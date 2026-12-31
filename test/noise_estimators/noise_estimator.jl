@@ -112,14 +112,14 @@ end
 
     # Pairing is positional against the slot type: a non-requiring signal gets
     # `nothing` beside the requiring one's real slot, never the other's floor.
-    gpsl1, e1b = GPSL1CA(), GalileoE1B(CBOC)
+    gpsl1, l1c_p = GPSL1CA(), GPSL1C_P(TMBOC)
     mixed = TrackState(
         TrackedSat(
-            (gpsl1, e1b),
+            (gpsl1, l1c_p),
             1,
             0.0,
             0.0Hz;
-            cn0_estimator = (NoiseReferencedCN0Estimator(), NWPRCN0Estimator(e1b)),
+            cn0_estimator = (NoiseReferencedCN0Estimator(), NWPRCN0Estimator(l1c_p)),
         ),
     )
     @test keys(mixed.noise_estimators) == (:GPSL1CA,)

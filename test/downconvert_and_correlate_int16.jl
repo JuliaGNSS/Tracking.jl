@@ -1,7 +1,7 @@
 module DownconvertAndCorrelateInt16Test
 
 using Test: @test, @testset, @test_throws
-using GNSSSignals: CBOC, GPSL1C_D
+using GNSSSignals: CBOC, GPSL1C_D, GPSL1C_P
 using TrackingLoopFilters: ThirdOrderAssistedBilinearLF
 using Unitful: Hz
 import GNSSSignals
@@ -387,7 +387,7 @@ end
     # the single-signal result.
     @testset "multi-signal-per-sat tile-share (N=$N) matches single signal" for N in (2, 3)
         sig, fs = GPSL1CA(), 5e6Hz
-        signals = (sig, GalileoE1B(), GPSL1C_D())
+        signals = (sig, GPSL1C_D(), GPSL1C_P())
         nsamp = round(Int, (fs / 1Hz) * 1e-3)
         cap = make_capture(sig, 1, fs, nsamp, 200Hz, 100.0)
         meas = (L1 = BandSamples(cap, fs; intermediate_frequency = 0.0Hz),)

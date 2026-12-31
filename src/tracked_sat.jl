@@ -360,7 +360,7 @@ function TrackedSat(
     carrier_phase = 0.0,
     code_doppler = nothing,
 )
-    _assert_unique_signal_ids(map(get_signal, tracked_signals))
+    _validate_satellite_signals(map(get_signal, tracked_signals))
     # Accept integer Dopplers such as `200Hz`.
     carrier_doppler = float(carrier_doppler)
     code_doppler =
@@ -404,7 +404,8 @@ $(SIGNATURES)
 
 Build a [`TrackedSat`](@ref) tracking a tuple of signals, e.g.
 `TrackedSat((GPSL1C_P(), GPSL1C_D(), GPSL1CA()), prn, code_phase, carrier_doppler)`;
-the first is the driver signal. `tracking_loop`, `carrier_phase` and `code_doppler`
+all signals must come from the same constellation. The first drives the loop.
+`tracking_loop`, `carrier_phase` and `code_doppler`
 forward to the `TrackedSignal`-tuple constructor.
 
 `correlator_bank`, `post_corr_filter` and `cn0_estimator` are, as for a
@@ -803,12 +804,36 @@ function _assert_unique_signal_ids(signals::Tuple{Vararg{AbstractGNSSSignal}})
     )
 end
 
+# A satellite has one PRN and one Doppler. Among the supported signals the
+# constellation identifies the PRN space, even when band and chip rate agree.
+function _validate_satellite_signals(signals)
+    _assert_unique_signal_ids(signals)
+    length(signals) == 1 && return nothing
+
+    constellations = map(signals) do signal
+        S = typeof(signal)
+        applicable(get_constellation_id, S) || throw(
+            ArgumentError(
+                "Define `GNSSSignals.get_constellation_id(::Type{$S})` to track " *
+                "this signal together with another signal.",
+            ),
+        )
+        get_constellation_id(S)
+    end
+    allequal(constellations) || throw(
+        ArgumentError(
+            "Signals sharing a PRN and Doppler must come from the same constellation. " *
+            "Put $(join(constellations, ", ")) in separate groups.",
+        ),
+    )
+    nothing
+end
+
 # A group's signals must (#129) be on its band, whose samples the whole group
 # correlates against, and share one chip rate, since the shared `code_phase` advances
 # at the driver's (`_advance_sat` in downconvert_and_correlate.jl). Bands compare by
 # id, so a user-defined alias of a band validates.
 function _validate_signal_group(signals::Tuple{Vararg{AbstractGNSSSignal}}, band)
-    _assert_unique_signal_ids(signals)
     driver = first(signals)
     foreach(signals) do s
         if get_band_id(get_band(s)) !== get_band_id(band)
@@ -847,7 +872,7 @@ function _validate_signal_group(signals::Tuple{Vararg{AbstractGNSSSignal}}, band
             )
         end
     end
-    nothing
+    _validate_satellite_signals(signals)
 end
 
 """
@@ -856,7 +881,8 @@ $(SIGNATURES)
 Build an empty `SignalGroup` from a signal tuple; populate it with
 [`add_satellite!`](@ref) once the [`TrackState`](@ref) is built. `band` defaults to
 `get_band(first(signals))`, `num_ants` to `NumAnts(1)`. All signals must be on
-`band`, share one chip rate and differ in signal id (`ArgumentError` otherwise).
+`band`, share a chip rate and constellation, and differ in signal id (`ArgumentError`
+otherwise).
 
 `correlator_bank`, `post_corr_filter` and `cn0_estimator` configure the satellites
 [`add_satellite!`](@ref) adds to the group, and so the group's `TrackedSat` type: each

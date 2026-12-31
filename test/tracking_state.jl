@@ -78,6 +78,28 @@ GNSSSignals.get_chip_rate(::FakeDoubleRateL1Signal) = 2_046_000Hz
     @test ts isa TrackState
 end
 
+# A custom L1 signal whose constellation isn't specified.
+struct UnidentifiedL1 <: AbstractGNSSSignal{Matrix{Int16}} end
+GNSSSignals.get_band(::UnidentifiedL1) = GNSSSignals.L1()
+GNSSSignals.get_chip_rate(::UnidentifiedL1) = 1_023_000Hz
+
+@testset "One PRN and Doppler per satellite (issue #224)" begin
+    # The RF band and chip rate agree in both pairs.
+    for signals in ((GPSL1CA(), GalileoE1B()), (GPSL5I(), GNSSSignals.BeiDouB2aI()))
+        @test_throws "same constellation" SignalGroup(signals)
+        @test_throws "same constellation" TrackState(; signals = (mixed = signals,))
+        @test_throws "same constellation" TrackedSat(signals, 11, 0.0, 0.0Hz)
+    end
+    @test_throws "get_constellation_id" SignalGroup((GPSL1CA(), UnidentifiedL1()))
+
+    # Two groups can still share L1 samples and track the same numerical PRN.
+    state = TrackState(; signals = (gps = (GPSL1CA(),), gal = (GalileoE1B(),)))
+    state = add_satellite!(state; group_key = :gps, prn = 11, carrier_doppler = 25.0Hz)
+    state = add_satellite!(state; group_key = :gal, prn = 11, carrier_doppler = -80.0Hz)
+    @test get_carrier_doppler(state, :gps, 11) == 25.0Hz
+    @test get_carrier_doppler(state, :gal, 11) == -80.0Hz
+end
+
 @testset "Tracking state" begin
     sampling_frequency = 5e6Hz
     gpsl1 = GPSL1CA()

@@ -4,7 +4,7 @@ using Test: @test, @testset, @test_logs, collect_test_logs
 using Logging: Warn
 using Dictionaries: dictionary
 using Unitful: Hz, dBHz, ustrip, uconvert
-using GNSSSignals: GPSL1CA, GPSL5I, GalileoE1B
+using GNSSSignals: GPSL1CA, GPSL1C_D, GPSL5I
 import Tracking
 using Tracking:
     TrackState,
@@ -125,12 +125,11 @@ end
 end
 
 @testset "the warm-up skip is per estimator, not per satellite" begin
-    # See "the warm-up skip" in `requires_noise_density`. GPS L1 C/A and Galileo
-    # E1B on one satellite (synthetic, but the shortest setup with two different
-    # estimators side by side); integrations are ingested, so the density stays
-    # unavailable for the whole run.
+    # See "the warm-up skip" in `requires_noise_density`. GPS L1 C/A and L1C-D
+    # have different estimators on one satellite. The integrations are ingested,
+    # so the density stays unavailable for the whole run.
     gpsl1 = GPSL1CA()
-    signals = (gpsl1, GalileoE1B())
+    signals = (gpsl1, GPSL1C_D())
 
     function run(cn0_estimator)
         ts, fs = _ingested_state(cn0_estimator; signals)
@@ -144,7 +143,7 @@ end
     # The reference: the same NWPR signal on a satellite with no noise estimator
     # at all, so no skip can apply anywhere.
     reference = run((NWPRCN0Estimator(), NoCN0Estimator()))
-    @test keys(mixed.noise_estimators) == (:GalileoE1B,)
+    @test keys(mixed.noise_estimators) == (:GPSL1C_D,)
     @test reference.noise_estimators === NamedTuple()
 
     skipped = get_cn0_estimator(mixed, :default, 1, 1)

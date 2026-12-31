@@ -201,6 +201,8 @@ julia> get_carrier_doppler(track_state, :galileo, 11)
 
 ### Multi-signal tracking (one satellite, several signals)
 
+All signals in a group must belong to the same constellation. GPS PRN 11 and Galileo PRN 11 share a band but identify different satellites, each with its own Doppler. Give them separate groups as above. For a custom signal used alongside another, define `GNSSSignals.get_constellation_id(::Type{MySignal})` unless it already inherits this method from a constellation's abstract signal type.
+
 A modern GPS satellite transmits L1 C/A, L1C-D and L1C-P on one carrier; all three can be tracked together, sharing the carrier downconvert:
 
 ```jldoctest modern_gps
