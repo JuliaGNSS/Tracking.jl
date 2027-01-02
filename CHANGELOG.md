@@ -1,5 +1,12 @@
 # Changelog
 
+## [12.1.4](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.1.3...v12.1.4) (2027-01-02)
+
+
+### Performance Improvements
+
+* **track:** pick a signal by constant index without allocating ([4763ee7](https://github.com/JuliaGNSS/Tracking.jl/commit/4763ee7d4ad01330340b583dd7f46610355dd8c4))
+
 ## [12.1.3](https://github.com/JuliaGNSS/Tracking.jl/compare/v12.1.2...v12.1.3) (2026-12-30)
 
 
