@@ -24,6 +24,7 @@ using Tracking:
     get_bit_synchronizer,
     get_num_bits,
     get_num_integrated_samples,
+    get_last_coherent_integration_time,
     get_carrier_doppler,
     get_code_doppler
 using TrackingLoops:
@@ -252,6 +253,20 @@ end
         @test isempty(get_soft_bits(track_state, :modern_gps, 11, GPSL1CA))
         @test estimate_cn0(track_state, :modern_gps, 11, 1) == -Inf * dBHz
         @test estimate_cn0(track_state, :modern_gps, 11, GPSL1CA) == -Inf * dBHz
+    end
+
+    @testset "A constant index copies no signal to the heap" begin
+        # In a `Ref`, as the call to this helper would copy the satellite itself.
+        sat_ref = Ref(sat)
+        allocated_by_sat(f::F, sat_ref) where {F} = @allocated f(sat_ref[], 2)
+        allocated_by_state(f::F, state) where {F} =
+            @allocated f(state, Val(:modern_gps), 11, 2)
+        for accessor in (estimate_cn0, get_last_coherent_integration_time, get_num_bits)
+            allocated_by_sat(accessor, sat_ref)          # warmup
+            allocated_by_state(accessor, track_state)
+            @test allocated_by_sat(accessor, sat_ref) == 0
+            @test allocated_by_state(accessor, track_state) == 0
+        end
     end
 
     @testset "estimate_cn0(::TrackedSignal) direct dispatch" begin
