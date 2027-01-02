@@ -981,7 +981,8 @@ for fn in (
 )
     @eval begin
         $fn(track_state::TrackState, id...) = $fn(get_tracked_sat(track_state, id...))
-        $fn(
+        # Inlined, so that a constant `sig` picks its signal at compile time.
+        @inline $fn(
             track_state::TrackState{<:SignalGroups},
             group_key::Union{Symbol,Integer,Val},
             prn,

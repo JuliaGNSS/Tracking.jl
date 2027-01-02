@@ -653,7 +653,10 @@ get_last_filtered_prompt(sat::TrackedSat, sel...) =
     get_last_filtered_prompt(_find_signal(sat.signals, sel...))
 get_last_num_code_periods(sat::TrackedSat, sel...) =
     get_last_num_code_periods(_find_signal(sat.signals, sel...))
-get_last_coherent_integration_time(sat::TrackedSat, sel...) =
+# Inlined, like `estimate_cn0` below: its result has the same type for every signal, so
+# inference would not specialise it on a constant index, and indexing a satellite's
+# signals of different types would copy them to the heap.
+@inline get_last_coherent_integration_time(sat::TrackedSat, sel...) =
     get_last_coherent_integration_time(_find_signal(sat.signals, sel...))
 get_filtered_prompts(sat::TrackedSat, sel...) =
     get_filtered_prompts(_find_signal(sat.signals, sel...))
@@ -1026,4 +1029,6 @@ get_tracked_sat(sats::Dictionary{<:Any,<:TrackedSat}) = only(sats)
 
 estimate_cn0(tsig::TrackedSignal) = estimate_cn0(tsig.post_correlation_state)
 
-estimate_cn0(sat::TrackedSat, sel...) = estimate_cn0(_find_signal(sat.signals, sel...))
+# Inlined for a constant index, see `get_last_coherent_integration_time`.
+@inline estimate_cn0(sat::TrackedSat, sel...) =
+    estimate_cn0(_find_signal(sat.signals, sel...))
